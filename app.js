@@ -14,7 +14,7 @@ const { DAYS, same, suggestProjects: suggestFrom, projectSuggestions, duplicateR
   searchEntities, filterProjects, groupByClient,
   pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
   initialsOf, clientProjectRows, clientWeek, clientConsigned, clientOverview, clientCards, defaultClientFilter, projectOverview, sasSummary, parkedVisible,
-  weekSnapshot, weekPeriods, weekTasks, weekSynthesis } = PlanningLogic;
+  weekSnapshot, weekPeriods, weekTasks, weekSynthesis, WEEK, dayLabel, dayOrder, zoneSummary } = PlanningLogic;
 const REST = `${SUPABASE_URL}/rest/v1`;
 const AUTH = `${SUPABASE_URL}/auth/v1`;
 const SESSION_KEY = 'planning_session';
@@ -29,6 +29,15 @@ const PROJECT_SELECT = '*,clients(id,name)';
 
 // Journal des mises à jour (skill mdui-onboarding-overlays) — une entrée par lot livré.
 const CHANGELOG = [
+  {
+    version: '1.38.0', type: 'mineure', lot: 'Lot 38', date: '2026-11-23',
+    items: [
+      'Planning : une zone « Cette semaine » est fixée en bas de l’écran, par-dessus le tableau, pour les tâches prévues sur la semaine sans jour précis. Repliée, elle affiche le nombre de tâches et d’heures ; un clic la déplie.',
+      'Pour y ajouter une tâche : choisis « Semaine (sans jour) » dans la liste des jours, à l’ajout, à la modification ou à la duplication. Une tâche récurrente doit garder un jour.',
+      'Glisse-déposer : une tâche ou un conteneur client passe d’un jour à la zone et inversement ; une tâche rangée ou un dossier projet du sas peut y être déposé. La zone se déplie toute seule pendant le glissement.',
+      '« Nouvelle semaine » propose aussi « Semaine (sans jour) » pour chaque tâche restante, qui y reste par défaut si elle y était déjà.',
+    ],
+  },
   {
     version: '1.37.0', type: 'mineure', lot: 'Lot 37', date: '2026-11-09',
     items: [
@@ -582,8 +591,8 @@ function syncRecurrenceFields(form, { prefill = false } = {}) {
   form.monthly_rank.classList.toggle('hidden', !monthly);
   const dayText = form.querySelector('[data-rank-day]');
   dayText.classList.toggle('hidden', !monthly);
-  dayText.textContent = day ? `${day.toLowerCase()} du mois` : 'jour du mois';
-  if (monthly && prefill && day) {
+  dayText.textContent = DAYS.includes(day) ? `${day.toLowerCase()} du mois` : 'jour du mois';
+  if (monthly && prefill && DAYS.includes(day)) {
     const rank = monthlyRank(dayDate(planningMonday(new Date()), day));
     form.monthly_rank.value = String(Math.min(rank, 5));
   }
@@ -599,7 +608,7 @@ document.addEventListener('change', (e) => {
 function recurrenceInput(form) {
   const frequency = form.recurrence.value;
   if (!frequency) return null;
-  if (!form.day_of_week.value) throw new Error('Une tâche récurrente doit être planifiée sur un jour (pas dans le sas).');
+  if (!DAYS.includes(form.day_of_week.value)) throw new Error('Une tâche récurrente doit être planifiée sur un jour de la semaine (ni dans le sas, ni « Cette semaine »).');
   return { frequency, monthly_rank: frequency === 'monthly' ? Number(form.monthly_rank.value) : null, day_of_week: form.day_of_week.value };
 }
 
@@ -838,6 +847,7 @@ function setPlanningMode(mode) {
   $('#board').classList.toggle('hidden', synth);
   $('#synthese').classList.toggle('hidden', !synth);
   $('#planning-aside').classList.toggle('hidden', synth);
+  $('#week-zone').classList.toggle('hidden', synth); // la synthèse reprend déjà ces tâches
   $('#planning-main').classList.toggle('lg:col-span-2', !synth);
   $('#planning-main').classList.toggle('lg:col-span-3', synth);
   document.querySelectorAll('[data-planning-mode]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.planningMode === mode)));
@@ -884,6 +894,41 @@ function meetingInput(form) {
   return { start_time: parseTime(form.start_time.value) || null, meeting_url: normalizeUrl(form.meeting_url.value) || null };
 }
 
+// ---- Zone « Cette semaine » (Lot 38) : tâches prévues sur la semaine sans jour précis ----
+// Barre fixée en bas de l'écran, par-dessus le tableau : repliée (titre, compteur), dépliée au clic ou le temps d'un
+// glisser-déposer. Les cartes sont celles du tableau, en conteneurs client côte à côte. Zone de dépôt (data-day).
+const WEEK_ZONE_KEY = 'planning_week_zone_open';
+let weekZoneOpen = false;
+try { weekZoneOpen = localStorage.getItem(WEEK_ZONE_KEY) === 'on'; } catch { /* stockage indisponible */ }
+let weekZoneDragging = false; // dépliée pendant qu'une tâche est glissée
+
+function syncWeekZone() {
+  const open = weekZoneOpen || weekZoneDragging;
+  const body = $('#week-zone-body');
+  body.classList.toggle('hidden', !open);
+  body.style.maxHeight = weekZoneDragging && !weekZoneOpen ? '11rem' : ''; // pendant un glisser, le tableau reste accessible
+  $('#week-zone-toggle').setAttribute('aria-expanded', String(open));
+  $('#week-zone-chevron').style.transform = open ? 'rotate(180deg)' : '';
+}
+
+function renderWeekZone() {
+  const list = tasks.filter((t) => t.day_of_week === WEEK);
+  const { count, open, hours } = zoneSummary(tasks);
+  $('#week-zone-summary').textContent = count
+    ? `${plural(count, 'tâche')} · ${fmtH(hours)}${open < count ? ` · ${open} à faire` : ''}` : 'Aucune tâche';
+  $('#week-zone-hint').textContent = count ? 'Prévues cette semaine, sans jour précis' : 'Glisse une tâche ici pour la prévoir sans jour précis';
+  $('#week-zone-groups').innerHTML = count
+    ? groupDay(list, labels).map((g) => `<div class="w-72 shrink-0" data-group="${esc(g.key)}">${clientGroupHTML(g)}</div>`).join('')
+    : '<p class="px-1 py-2 text-sm text-slate-400">Aucune tâche : glisse-en une depuis un jour ou le sas, ou choisis « Semaine (sans jour) » en l’ajoutant.</p>';
+  syncWeekZone();
+}
+
+$('#week-zone-toggle').addEventListener('click', () => {
+  weekZoneOpen = !weekZoneOpen;
+  try { localStorage.setItem(WEEK_ZONE_KEY, weekZoneOpen ? 'on' : 'off'); } catch { /* stockage indisponible */ }
+  syncWeekZone();
+});
+
 function render() {
   renderLabelPicker($('#add-form'));
   $('#board').innerHTML = DAYS.map((day) => {
@@ -899,6 +944,7 @@ function render() {
       </section>`;
   }).join('');
 
+  renderWeekZone();
   renderSynthese();
   $('#toggle-links').setAttribute('aria-pressed', String(showLinks));
   const open = tasks.filter((t) => t.day_of_week && !t.is_completed);
@@ -1361,8 +1407,11 @@ assignForm.addEventListener('submit', async (e) => {
   }
 });
 
+// Les cartes vivent dans le tableau des jours et dans la zone « Cette semaine » (Lot 38) : mêmes actions des deux côtés.
+const onBoards = (type, fn) => [$('#board'), $('#week-zone')].forEach((el) => el.addEventListener(type, fn));
+
 // Commentaires : ajout direct depuis la carte, coche « traité », suppression, dépliage.
-$('#board').addEventListener('submit', (e) => {
+onBoards('submit', (e) => {
   const taskId = e.target.dataset.commentForm;
   if (!taskId) return;
   e.preventDefault();
@@ -1436,7 +1485,7 @@ function onCommentAction(e) {
   return onCommentEdit(e);
 }
 
-$('#board').addEventListener('change', (e) => {
+onBoards('change', (e) => {
   const commentId = e.target.dataset.commentToggle;
   if (commentId) return toggleComment(commentId, e.target.checked);
   const id = e.target.dataset.toggle;
@@ -1488,7 +1537,7 @@ function openDuplicate(id) {
         ? 'border-slate-900 bg-slate-900 text-white hover:bg-slate-700'
         : 'border-slate-200 bg-white hover:bg-slate-100'}">${label}${current ? ' <span class="text-xs font-normal opacity-75">(actuel)</span>' : ''}</button>`;
   };
-  $('#duplicate-targets').innerHTML = DAYS.map((d) => btn(d, d)).join('') + btn('', 'Sas d’attente', 'col-span-2');
+  $('#duplicate-targets').innerHTML = DAYS.map((d) => btn(d, d)).join('') + btn(WEEK, 'Semaine (sans jour)', 'col-span-2') + btn('', 'Sas d’attente', 'col-span-2');
   duplicateDialog.showModal();
   ($('#duplicate-targets [aria-current]') || $('#duplicate-targets button')).focus();
 }
@@ -1504,7 +1553,7 @@ async function duplicateTask(id, day) {
     if (!day && p && p.status !== 'en_cours') await reopenIfArchived(p);
     tasks.push(created);
     render();
-    toast(day ? `Tâche dupliquée sur ${day}` : 'Tâche dupliquée dans le sas');
+    toast(day ? `Tâche dupliquée ${day === WEEK ? 'dans « Cette semaine »' : `sur ${day}`}` : 'Tâche dupliquée dans le sas');
   });
 }
 
@@ -1620,7 +1669,7 @@ async function deleteTaskForever(id) {
   run(() => db.remove(id), () => { ({ tasks, comments } = snapshot); });
   return true;
 }
-$('#board').addEventListener('click', onTaskAction);
+onBoards('click', onTaskAction);
 $('#waiting').addEventListener('click', onTaskAction);
 
 // Drag & drop : tâches et conteneurs client (jours <-> sas), dossiers du sas (réordonnés ou planifiés).
@@ -1637,8 +1686,10 @@ board.addEventListener('dragstart', (e) => {
   const folder = !card && !group && e.target.closest('.folder');
   if (!card && !group && !folder) return;
   if (card) dragId = card.dataset.id;
-  else if (group) dragGroup = { day: group.closest('.col').dataset.day, key: group.dataset.group };
+  else if (group) dragGroup = { day: group.closest('.col, #week-zone').dataset.day, key: group.dataset.group };
   else dragFolder = folder.dataset.folder;
+  weekZoneDragging = true; // la zone « Cette semaine » se déplie pour recevoir le dépôt (après le démarrage du glissement)
+  setTimeout(syncWeekZone, 0);
   e.stopPropagation();
   e.dataTransfer.effectAllowed = 'move';
   e.dataTransfer.setData('text/plain', dragId || dragGroup?.key || dragFolder);
@@ -1650,6 +1701,8 @@ function clearDrag() {
   dragId = null;
   dragGroup = null;
   dragFolder = null;
+  weekZoneDragging = false;
+  syncWeekZone();
   indicator.remove();
   document.querySelectorAll('.dragging').forEach((el) => el.classList.remove('dragging'));
   document.querySelectorAll('.drag-over').forEach((el) => el.classList.remove('drag-over'));
@@ -1657,7 +1710,7 @@ function clearDrag() {
 board.addEventListener('dragend', clearDrag);
 
 // Cible de dépôt : une colonne de jour, ou l'ensemble du sas (day = null)
-const dropTarget = (e) => e.target.closest('.col, #waiting');
+const dropTarget = (e) => e.target.closest('.col, #waiting, #week-zone');
 
 // Tâches déplacées : la tâche glissée, ou toutes celles du conteneur glissé.
 const movingTasks = () => (dragGroup
@@ -1666,9 +1719,13 @@ const movingTasks = () => (dragGroup
 const movingKey = () => dragGroup?.key ?? (dragId ? clientKey(tasks.find((t) => t.id === dragId)) : null);
 
 // Place l'indicateur parmi les éléments d'une liste (hors élément de même clé) et mémorise l'index.
-function placeIndicator(list, items, y) {
-  const mids = items.map((el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; });
-  dropAt = dropIndex(mids, y);
+// `horizontal` : zone « Cette semaine », dont les conteneurs sont côte à côte (position en x, trait vertical).
+function placeIndicator(list, items, pos, horizontal = false) {
+  const mids = items.map((el) => { const r = el.getBoundingClientRect(); return horizontal ? r.left + r.width / 2 : r.top + r.height / 2; });
+  indicator.className = horizontal
+    ? 'drop-indicator w-0.5 -mx-1 self-stretch min-h-12 rounded-full bg-slate-900 pointer-events-none'
+    : 'drop-indicator h-0.5 -my-1 rounded-full bg-slate-900 pointer-events-none';
+  dropAt = dropIndex(mids, pos);
   const before = items[dropAt];
   if (before) list.insertBefore(indicator, before); else list.append(indicator);
 }
@@ -1686,7 +1743,8 @@ board.addEventListener('dragover', (e) => {
   if (day && !dragFolder) {
     const key = movingKey();
     const list = zone.querySelector('[data-groups]');
-    placeIndicator(list, [...list.children].filter((el) => el.dataset.group && el.dataset.group !== key), e.clientY);
+    const horizontal = day === WEEK;
+    placeIndicator(list, [...list.children].filter((el) => el.dataset.group && el.dataset.group !== key), horizontal ? e.clientX : e.clientY, horizontal);
   } else if (!day && dragFolder) {
     const list = $('#waiting-list');
     placeIndicator(list, [...list.querySelectorAll('.folder')].filter((el) => el.dataset.folder !== dragFolder), e.clientY);
@@ -1773,7 +1831,7 @@ function dropFolder(projectId, day) {
   if (!parked.length) {
     // Dossier vide : on prépare l'ajout d'une tâche pour ce projet, sur ce jour.
     prefillAdd(projects.find((x) => x.id === projectId), day);
-    toast(`Aucune tâche rangée : ajoute-en une pour ${day}`);
+    toast(`Aucune tâche rangée : ajoute-en une pour ${day === WEEK ? 'cette semaine' : day}`);
     return render();
   }
   parked.forEach((t) => { t.day_of_week = day; t.group_rank = null; });
@@ -1867,9 +1925,9 @@ let weekPending = [];
 function chooseCarryDays(keepIds = []) {
   const carry = carryOver(tasks, keepIds, weeklyStayIds());
   if (!carry.length) return startNewWeek(keepIds);
-  const byDay = (t) => DAYS.indexOf(t.day_of_week);
-  const sorted = [...carry].sort((a, b) => byDay(a) - byDay(b));
+  const sorted = [...carry].sort((a, b) => dayOrder(a.day_of_week) - dayOrder(b.day_of_week));
   const options = (current) => DAYS.map((d) => `<option value="${d}"${d === current ? ' selected' : ''}>${d}</option>`).join('')
+    + `<option value="${WEEK}"${current === WEEK ? ' selected' : ''}>Semaine (sans jour)</option>`
     + '<option value="">Sas d’attente</option>';
   $('#carry-list').innerHTML = sorted.map((t) => `
     <li class="flex items-center gap-2 px-3 py-2 text-sm">
@@ -1888,10 +1946,14 @@ function carryChoices() {
 }
 
 function updateCarrySummary() {
-  const sas = Object.values(carryChoices()).filter((d) => !d).length;
-  $('#carry-summary').textContent = sas
-    ? `${sas} tâche${sas > 1 ? 's' : ''} retourn${sas > 1 ? 'ent' : 'e'} dans le sas d’attente.`
-    : 'Toutes les tâches restent planifiées cette semaine.';
+  const days = Object.values(carryChoices());
+  const sas = days.filter((d) => !d).length;
+  const zone = days.filter((d) => d === WEEK).length;
+  const parts = [
+    sas && `${sas} tâche${sas > 1 ? 's' : ''} retourn${sas > 1 ? 'ent' : 'e'} dans le sas d’attente`,
+    zone && `${zone} tâche${zone > 1 ? 's' : ''} v${zone > 1 ? 'ont' : 'a'} dans « Cette semaine »`,
+  ].filter(Boolean);
+  $('#carry-summary').textContent = parts.length ? `${parts.join(' ; ')}.` : 'Toutes les tâches restent planifiées sur un jour.';
 }
 
 carryForm.addEventListener('change', updateCarrySummary);
@@ -2221,8 +2283,8 @@ function renderProjectPage() {
   const past = ppShowPast ? g.past : g.past.slice(0, PAST_VISIBLE);
   const hidden = g.past.length - PAST_VISIBLE;
   $('#pp-tasks').innerHTML = [
-    g.todo.length ? ppGroupHTML('À faire', g.todo.length, '', g.todo.map((t) => ppTaskHTML(t, t.day_of_week || 'Sas'))) : '',
-    g.done.length ? ppGroupHTML('Terminées', g.done.length, 'dans le planning', g.done.map((t) => ppTaskHTML(t, t.day_of_week || 'Sas'))) : '',
+    g.todo.length ? ppGroupHTML('À faire', g.todo.length, '', g.todo.map((t) => ppTaskHTML(t, dayLabel(t.day_of_week)))) : '',
+    g.done.length ? ppGroupHTML('Terminées', g.done.length, 'dans le planning', g.done.map((t) => ppTaskHTML(t, dayLabel(t.day_of_week)))) : '',
     g.past.length ? ppGroupHTML('Historique', g.past.length, 'archivées', past.map((t) => ppTaskHTML(t, fmtDate(t.archived_at, SHORT_DATE))),
       hidden > 0 ? `<div class="pt-2 border-t border-slate-100"><button type="button" data-pp-past class="text-xs text-slate-500 hover:text-slate-900 px-1 py-1 transition">${ppShowPast ? 'Réduire l’historique' : `Afficher les ${hidden} autres`}</button></div>` : '') : '',
   ].join('') || '<p class="text-sm text-slate-400">Aucune tâche rattachée.</p>';
@@ -2925,7 +2987,7 @@ function renderClientPage(c) {
 
   // Cette semaine et dernières tâches consignées
   const w = o.week;
-  $('#client-week').innerHTML = w.planned.slice(0, WEEK_LIST_MAX).map((t) => clientTaskHTML(t, { detail: t.day_of_week, hours: t.estimated_hours, toggle: true })).join('')
+  $('#client-week').innerHTML = w.planned.slice(0, WEEK_LIST_MAX).map((t) => clientTaskHTML(t, { detail: dayLabel(t.day_of_week), hours: t.estimated_hours, toggle: true })).join('')
     || '<li class="py-1.5 text-sm text-slate-400">Aucune tâche planifiée cette semaine.</li>';
   const extra = [w.planned.length > WEEK_LIST_MAX && `+ ${plural(w.planned.length - WEEK_LIST_MAX, 'autre')} dans le planning`,
     w.parked && `+ ${plural(w.parked, 'tâche')} rangée${w.parked > 1 ? 's' : ''} dans le sas`].filter(Boolean);
@@ -4199,6 +4261,9 @@ const TOURS = {
       { id: 'board', targetSelector: '#board', placement: 'bottom', lot: 'Lot 1',
         title: 'Le planning de la semaine',
         content: 'Glisse les cartes d’un jour à l’autre, ou un conteneur par son en-tête pour réordonner la journée. Survole une carte pour la dupliquer (⧉), la modifier (✎) ou la renvoyer dans le sas (×), et coche-la une fois terminée : elle passe sous les tâches à faire.' },
+      { id: 'week-zone', targetSelector: '#week-zone-panel', placement: 'top', lot: 'Lot 38',
+        title: 'La zone « Cette semaine »',
+        content: 'Pour une tâche prévue cette semaine sans jour précis : choisis « Semaine (sans jour) » dans la liste des jours, ou glisse-la ici depuis un jour ou le sas. Un clic sur la barre déplie la zone ; elle s’ouvre aussi toute seule pendant un glissement.' },
       { id: 'synthese', targetSelector: '#planning-mode', placement: 'bottom', lot: 'Lot 35',
         title: 'La synthèse de la semaine',
         content: 'Bascule sur « Synthèse » pour relire la semaine en prise de notes : clients puis projets, du plus urgent au moins urgent, avec leurs tâches, leurs heures et leurs commentaires. « Jours » revient au planning en colonnes.' },

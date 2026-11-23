@@ -6,10 +6,19 @@
 }(typeof self !== 'undefined' ? self : this, () => {
   const DAYS = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi'];
   const TASK_FIELDS = ['client_name', 'project_name', 'task_name'];
+  // Tâche prévue cette semaine sans jour précis (Lot 38) : son day_of_week vaut « Semaine » (zone en bas du planning).
+  // Elle est planifiée (comptée comme telle), mais ne figure dans aucune colonne de jour ni dans le sas.
+  const WEEK = 'Semaine';
+  const dayLabel = (day) => (day === WEEK ? 'Cette semaine' : day || 'Sas');
+  const dayOrder = (day) => (DAYS.includes(day) ? DAYS.indexOf(day) : day === WEEK ? DAYS.length : DAYS.length + 1);
 
   const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
   const hoursOf = (t) => +t.estimated_hours || 0;
   const sumHours = (list) => list.reduce((s, t) => s + hoursOf(t), 0);
+  const zoneSummary = (tasks) => {
+    const zone = tasks.filter((t) => t.day_of_week === WEEK);
+    return { count: zone.length, open: zone.filter((t) => !t.is_completed).length, hours: sumHours(zone) };
+  };
 
   // Projets proposés pour ranger une tâche : exact (4), même client + nom proche (3),
   // même nom chez un autre client (2), autre projet en cours du même client (1).
@@ -252,7 +261,7 @@
     const stay = new Set(stayIds);
     const archived = (t) => t.is_completed && !kept.has(t.id);
     const moves = (t) => t.day_of_week && !(stay.has(t.id) && !t.is_completed);
-    const target = (t) => (DAYS.includes(assign[t.id]) ? assign[t.id] : null);
+    const target = (t) => ([...DAYS, WEEK].includes(assign[t.id]) ? assign[t.id] : null);
     const finished = tasks.filter(archived);
     const staying = tasks.filter((t) => !archived(t));
     const moving = staying.filter((t) => moves(t) && target(t) !== t.day_of_week).length;
@@ -466,7 +475,7 @@
     active.forEach((t, i) => { refs.tasks[`T${i + 1}`] = t.id; });
     const code = (map, id) => Object.keys(map).find((k) => map[k] === id) ?? '';
     const projectLines = list.map((p) => `${code(refs.projects, p.id)} · ${p.clients?.name ?? ''} · ${p.name}${p.status === 'en_cours' ? '' : ' (archivé)'}`);
-    const taskLines = active.map((t) => `${code(refs.tasks, t.id)} · ${code(refs.projects, t.project_id) || '?'} · ${t.task_name} · ${hoursOf(t)} h · ${t.day_of_week || 'sas'}`);
+    const taskLines = active.map((t) => `${code(refs.tasks, t.id)} · ${code(refs.projects, t.project_id) || '?'} · ${t.task_name} · ${hoursOf(t)} h · ${t.day_of_week === WEEK ? 'cette semaine, sans jour précis' : t.day_of_week || 'sas'}`);
     const text = `Aide-moi à préparer ma semaine de travail (${weekLabel}). Voici mon bloc-notes, mes projets et mes tâches en cours. Propose les tâches à créer ou à planifier.
 
 Règles :
@@ -537,7 +546,7 @@ ${String(note ?? '').trim()}`;
       if (existing) {
         if (!once(`t:${existing.id}`)) return null;
         return { ...common, kind: existing.day_of_week ? 'planned' : 'plan', taskId: existing.id, projectId: existing.project_id,
-          task_name: existing.task_name, hours: hoursOf(existing), day: existing.day_of_week || day || DAYS[0] };
+          task_name: existing.task_name, hours: hoursOf(existing), day: DAYS.includes(existing.day_of_week) ? existing.day_of_week : day || DAYS[0] };
       }
       const newClient = text(s?.new_client);
       const newProject = text(s?.new_project);
@@ -1062,7 +1071,7 @@ ${String(note ?? '').trim()}`;
     const ids = new Set(projects.filter((p) => p.client_id === clientId).map((p) => p.id));
     const mine = tasks.filter((t) => ids.has(t.project_id));
     const planned = mine.filter((t) => t.day_of_week)
-      .sort((a, b) => DAYS.indexOf(a.day_of_week) - DAYS.indexOf(b.day_of_week) || (a.position ?? 0) - (b.position ?? 0));
+      .sort((a, b) => dayOrder(a.day_of_week) - dayOrder(b.day_of_week) || (a.position ?? 0) - (b.position ?? 0));
     return {
       planned,
       hours: sumHours(planned),
@@ -1144,7 +1153,7 @@ ${String(note ?? '').trim()}`;
   // Tâches du projet en trois groupes : à faire (jours dans l'ordre, puis le sas), terminées (encore dans le planning)
   // et historique (archivées, la plus récente d'abord) ; indicateurs de temps et d'estimé.
   function projectOverview(project, tasks, history) {
-    const dayRank = (t) => (t.day_of_week ? DAYS.indexOf(t.day_of_week) : DAYS.length);
+    const dayRank = (t) => dayOrder(t.day_of_week);
     const byDay = (a, b) => dayRank(a) - dayRank(b) || (a.position ?? 0) - (b.position ?? 0);
     const current = tasks.filter((t) => t.project_id === project.id);
     const todo = current.filter((t) => !t.is_completed).sort(byDay);
@@ -1184,7 +1193,7 @@ ${String(note ?? '').trim()}`;
   return { DAYS, same, suggestProjects, projectSuggestions, duplicateRow, typeSuggestions, typeNameError, moveItem,
     LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
     clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
-    comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, weekSynthesis, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, isLastOfMonth, matchesRule, dueOccurrences, recurrenceLabel, RANKS,
+    comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, weekSynthesis, WEEK, dayLabel, dayOrder, zoneSummary, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, isLastOfMonth, matchesRule, dueOccurrences, recurrenceLabel, RANKS,
     extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
     normalizeText, searchEntities, filterProjects, groupByClient, normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
     pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,

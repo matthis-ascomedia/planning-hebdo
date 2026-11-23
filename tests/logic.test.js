@@ -1956,3 +1956,54 @@ describe('temps passé par projet, client et semaine (lot 37)', () => {
     assert.deepEqual([t.total, t.projects, t.clients, t.weeks], [0, [], [], []]);
   });
 });
+
+describe('zone « Cette semaine », tâches sans jour précis (lot 38)', () => {
+  const zone = (over) => task({ day_of_week: L.WEEK, ...over });
+  const projects = [{ id: 'p1', name: 'Site', status: 'en_cours', client_id: 'c-Acme', clients: client('Acme') }];
+
+  test('la valeur « Semaine » désigne la zone ; libellé et ordre d’affichage', () => {
+    assert.equal(L.WEEK, 'Semaine');
+    assert.deepEqual([L.dayLabel('Mardi'), L.dayLabel(L.WEEK), L.dayLabel(null), L.dayLabel('')], ['Mardi', 'Cette semaine', 'Sas', 'Sas']);
+    assert.deepEqual(['Lundi', 'Vendredi', L.WEEK, null].map(L.dayOrder), [0, 4, 5, 6]);
+  });
+
+  test('résumé de la zone : tâches, à faire, heures prévues', () => {
+    const list = [zone({ estimated_hours: 2 }), zone({ estimated_hours: 1.5, is_completed: true }), task({ day_of_week: 'Lundi' }), task({ day_of_week: null })];
+    assert.deepEqual(L.zoneSummary(list), { count: 2, open: 1, hours: 3.5 });
+    assert.deepEqual(L.zoneSummary([]), { count: 0, open: 0, hours: 0 });
+  });
+
+  test('une tâche de la zone n’est pas rangée dans le sas : le projet n’attend pas', () => {
+    const tasks = [zone({ project_id: 'p1' })];
+    assert.deepEqual(L.parkedTasks(tasks, 'p1'), []);
+    assert.deepEqual(L.waitingProjects(projects, tasks), []);
+  });
+
+  test('« Nouvelle Semaine » : la zone est un choix valable pour une tâche restante', () => {
+    const a = task({ id: 'a', day_of_week: 'Mardi' });
+    const b = zone({ id: 'b' });
+    const r = L.newWeek([a, b], [], '2026-11-30', [], [], { a: L.WEEK, b: L.WEEK });
+    assert.deepEqual(r.tasks.map((t) => [t.id, t.day_of_week]), [['a', L.WEEK], ['b', L.WEEK]]);
+    assert.equal(r.moving, 1); // seule « a » change d’endroit
+    assert.deepEqual(L.carryOver([a, b]).map((t) => t.id), ['a', 'b']);
+  });
+
+  test('semaine du client et page projet : la zone passe après les jours, avant le sas', () => {
+    const tasks = [zone({ id: 'z', project_id: 'p1' }), task({ id: 'l', project_id: 'p1', day_of_week: 'Lundi' }), task({ id: 's', project_id: 'p1', day_of_week: null })];
+    assert.deepEqual(L.clientWeek(projects, tasks, 'c-Acme').planned.map((t) => t.id), ['l', 'z']);
+    assert.deepEqual(L.projectOverview(projects[0], tasks, []).groups.todo.map((t) => t.id), ['l', 'z', 's']);
+  });
+
+  test('suggestions : une tâche déjà dans la zone est « déjà planifiée », sans jour « Semaine »', () => {
+    const t = zone({ id: 'z', project_id: 'p1', task_name: 'Maquette' });
+    const [s] = L.reviewSuggestions([{ kind: 'plan_existing', task_id: 'z', project_id: 'p1' }], projects, [t]);
+    assert.equal(s.kind, 'planned');
+    assert.ok(L.DAYS.includes(s.day));
+  });
+
+  test('synthèse : la zone est planifiée (jamais dans le sas)', () => {
+    const s = L.weekSynthesis([zone({ id: 'z', projects: projects[0] }), task({ id: 'k', day_of_week: null, projects: projects[0] })], [], []);
+    assert.equal(s.planned[0].projects[0].tasks.length, 1);
+    assert.equal(s.parked[0].projects[0].tasks.length, 1);
+  });
+});
