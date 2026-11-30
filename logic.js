@@ -256,6 +256,44 @@
     return { is_completed: true, actual_hours: parseOptionalHours(actual) };
   }
 
+  // ---- Lot 40 : groupes de tâches (un travail suivi sur plusieurs séances) ----
+  // Une séance = une tâche ordinaire rattachée par task_group_id ; un groupe est ouvert tant que closed_at est vide.
+  const byName = (a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
+  const openTaskGroups = (groups, projectId) => groups.filter((g) => g.project_id === projectId && !g.closed_at).sort(byName);
+
+  // Choix d'un sélecteur « Groupe » : groupes ouverts du projet, plus le groupe actuel de la tâche même s'il est clos.
+  function groupChoices(groups, projectId, currentId) {
+    const open = openTaskGroups(groups, projectId);
+    const current = currentId && !open.some((g) => g.id === currentId) ? groups.find((g) => g.id === currentId) : null;
+    return current ? open.concat(current) : open;
+  }
+
+  // Séances d'un groupe (planning et archives), de la plus ancienne à la plus récente.
+  function groupSessions(groupId, tasks, history) {
+    const seen = new Map();
+    tasks.concat(history).forEach((t) => { if (t.task_group_id === groupId && !seen.has(t.id)) seen.set(t.id, t); });
+    return [...seen.values()].sort((a, b) => String(a.created_at ?? '').localeCompare(String(b.created_at ?? '')));
+  }
+
+  // Rang (1, 2, 3…) d'une séance dans son groupe ; 0 si elle n'en fait pas partie.
+  const sessionRank = (taskId, groupId, tasks, history) => groupSessions(groupId, tasks, history).findIndex((t) => t.id === taskId) + 1;
+
+  // Bilan d'un groupe : séances faites (cochées) et leur temps passé, séances prévues (non cochées).
+  function groupStats(groupId, tasks, history) {
+    const sessions = groupSessions(groupId, tasks, history);
+    const done = sessions.filter((t) => t.is_completed);
+    return { done: done.length, planned: sessions.length - done.length, hours: sumSpent(done) };
+  }
+
+  // « À poursuivre » : tâche cochée du planning, rattachée à un projet, pas encore dans un groupe.
+  const canContinue = (t) => !!t.is_completed && !t.archived_at && !!t.project_id && !t.task_group_id;
+
+  function groupNameError(groups, projectId, name) {
+    if (!String(name ?? '').trim()) return 'Le nom du groupe est obligatoire.';
+    if (openTaskGroups(groups, projectId).some((g) => same(g.name, name))) return 'Ce groupe existe déjà (ouvert) dans ce projet.';
+    return '';
+  }
+
   // Temps effectif face au temps estimé du projet ; null tant qu'aucun estimé n'est renseigné.
   function budgetStatus(estimated, spent) {
     const est = hasValue(estimated) ? +estimated : 0;
@@ -887,6 +925,7 @@ ${String(note ?? '').trim()}`;
       comments: state.comments.filter((c) => !ids.has(c.task_id)),
       links: state.links.filter((l) => l.project_id !== projectId),
       recurrences: state.recurrences.filter((r) => r.project_id !== projectId),
+      ...(state.taskGroups ? { taskGroups: state.taskGroups.filter((g) => g.project_id !== projectId) } : {}),
     };
   }
 
@@ -1206,7 +1245,7 @@ ${String(note ?? '').trim()}`;
     LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
     clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
     comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, weekSynthesis, WEEK, dayLabel, dayOrder, zoneSummary, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, isLastOfMonth, matchesRule, dueOccurrences, recurrenceLabel, RANKS,
-    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, groupSessions, sessionRank, groupStats, canContinue, groupNameError, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
     normalizeText, searchEntities, filterProjects, groupByClient, normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
     pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
     initialsOf, clientProjectRows, clientWeek, clientConsigned, clientOverview, clientCards, defaultClientFilter, projectOverview, sasSummary, parkedVisible,

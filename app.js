@@ -9,7 +9,7 @@ const { DAYS, same, suggestProjects: suggestFrom, projectSuggestions, duplicateR
   LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
   clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
   comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, dueOccurrences, recurrenceLabel,
-  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, sessionRank, groupStats, canContinue, groupNameError, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
   normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
   searchEntities, filterProjects, groupByClient,
   pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
@@ -29,6 +29,15 @@ const PROJECT_SELECT = '*,clients(id,name)';
 
 // Journal des mises à jour (skill mdui-onboarding-overlays) — une entrée par lot livré.
 const CHANGELOG = [
+  {
+    version: '1.40.0', type: 'mineure', lot: 'Lot 40', date: '2026-11-30',
+    items: [
+      'Planning : nouveaux « groupes de tâches », pour un travail suivi sur plusieurs séances au fil des jours et des semaines.',
+      'Sur une tâche cochée (temps passé) dont le travail n’est pas fini, le bouton « À poursuivre » la range dans un groupe du projet : un nouveau (nommé comme la tâche par défaut), ou un groupe encore ouvert. « Annuler » dans la notification défait l’opération.',
+      'Chaque séance porte une pastille au nom de son groupe ; au survol, son rang (1ʳᵉ, 2ᵉ séance…) et le temps cumulé des séances faites. Un clic ouvre la page du projet.',
+      'La fenêtre « Modifier la tâche » propose un choix « Groupe » pour rattacher ou détacher une tâche après coup.',
+    ],
+  },
   {
     version: '1.39.0', type: 'mineure', lot: 'Lot 39', date: '2026-11-30',
     items: [
@@ -384,6 +393,7 @@ let projectTypes = []; // types de projet par défaut (Réglages), ordonnés par
 let labels = []; // étiquettes de tâche (Réglages), ordonnées par position = priorité visuelle
 let recurrences = []; // séries de tâches récurrentes (règle + modèle)
 let notes = []; // bloc-notes : une note par semaine (week_notes, Lot 25)
+let taskGroups = []; // groupes de tâches (Lot 40) : un travail suivi sur plusieurs séances
 const openWeeks = new Set(); // fiches de semaine dépliées dans l'historique
 const openComments = new Set(); // cartes dont la liste de commentaires est dépliée
 const todoDrafts = new Set(); // cartes dont le prochain commentaire est « à traiter » (par défaut : une note)
@@ -468,6 +478,7 @@ const db = {
   listLabels: () => api('labels', '?select=*&order=position.asc'),
   listRecurrences: () => api('recurrences', '?select=*&order=created_at.asc'),
   listNotes: () => api('week_notes', '?select=*&order=week_start.desc'),
+  listTaskGroups: () => api('task_groups', '?select=*&order=created_at.asc'),
   saveNote: (row, opts) => api('week_notes', '?on_conflict=week_start', { method: 'POST', body: row, prefer: 'resolution=merge-duplicates,return=representation', ...opts }),
 };
 
@@ -592,6 +603,23 @@ function recurrenceBadgeHTML(t) {
     title="${esc(label)}" aria-label="Tâche récurrente : ${esc(label)}" data-lot="Lot 15">↻</span>`;
 }
 
+// ---- Groupes de tâches (Lot 40) ----
+// Pictogramme « pile » : un groupe réunit plusieurs séances (↻ est déjà pris par les tâches récurrentes).
+const STACK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2 14 5 8 8 2 5z"/><path d="m2 8 6 3 6-3"/><path d="m2 11 6 3 6-3"/></svg>';
+const taskGroupOf = (t) => (t.task_group_id ? taskGroups.find((g) => g.id === t.task_group_id) : null);
+
+// Pastille d'une séance : nom du groupe ; au survol, son rang et le temps cumulé du groupe. Clic : page du projet.
+function taskGroupBadgeHTML(t) {
+  const g = taskGroupOf(t);
+  if (!g) return '';
+  const rank = sessionRank(t.id, g.id, tasks, history);
+  const s = groupStats(g.id, tasks, history);
+  const tip = `Groupe « ${g.name} »${g.closed_at ? ' (clos)' : ''} : ${rank === 1 ? '1ʳᵉ' : `${rank}ᵉ`} séance · ${fmtH(s.hours)} cumulées`;
+  return `<a href="#projets/${g.project_id}" draggable="false" title="${esc(tip)}" aria-label="${esc(tip)}" data-lot="Lot 40"
+    class="inline-flex max-w-full items-center gap-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5 hover:bg-indigo-100 transition">
+    ${STACK_ICON}<span class="truncate">${esc(g.name)}</span></a>`;
+}
+
 // Champs « Répétition » : rang du mois visible en mensuel, prérempli d'après le jour choisi.
 function syncRecurrenceFields(form, { prefill = false } = {}) {
   const monthly = form.recurrence.value === 'monthly';
@@ -704,7 +732,10 @@ function taskBodyHTML(t, origin) {
         <span class="inline-block text-[11px] font-medium text-slate-600 bg-white/70 border border-slate-200 rounded px-1.5 py-0.5">${fmtH(t.estimated_hours)}</span>
         ${labelChipsHTML(t)}
         ${recurrenceBadgeHTML(t)}
+        ${taskGroupBadgeHTML(t)}
         ${commentBadgeHTML(t)}
+        ${canContinue(t) ? `<button type="button" data-continue="${t.id}" data-lot="Lot 40" title="Temps passé mais travail pas fini : ranger la tâche dans un groupe, à poursuivre dans d’autres séances"
+          class="text-[11px] font-medium rounded px-1.5 py-0.5 border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-700 hover:text-white hover:border-indigo-700 transition">À poursuivre</button>` : ''}
         ${canConsign(t) ? `<button type="button" data-consign="${t.id}" data-lot="Lot 23" title="Consigner : archiver tout de suite, avec le temps passé"
           class="text-[11px] font-medium rounded px-1.5 py-0.5 border border-slate-300 bg-white text-slate-700 hover:bg-slate-900 hover:text-white hover:border-slate-900 transition">Consigner</button>` : ''}
       </div>
@@ -1547,6 +1578,8 @@ function onTaskAction(e) {
   if (onCommentAction(e)) return;
   const consign = e.target.closest('[data-consign]')?.dataset.consign;
   if (consign) return openConsign(consign);
+  const cont = e.target.closest('[data-continue]')?.dataset.continue;
+  if (cont) return openContinue(cont);
   const editId = e.target.dataset.edit;
   if (editId) return openEdit(editId);
   const dup = e.target.closest('[data-duplicate]')?.dataset.duplicate;
@@ -1646,6 +1679,80 @@ consignForm.addEventListener('submit', (e) => {
 });
 $('#consign-cancel').addEventListener('click', () => consignDialog.close());
 consignDialog.addEventListener('click', (e) => { if (e.target === consignDialog) consignDialog.close(); });
+
+// ---- À poursuivre (Lot 40) : une tâche cochée devient une séance d'un groupe (nouveau, ou ouvert du même projet) ----
+const continueDialog = $('#continue-dialog');
+const continueForm = $('#continue-form');
+
+// Le champ ou la liste utilisés choisissent l'option correspondante (rien n'est grisé : un clic direct suffit).
+function syncContinueMode(mode) {
+  if (mode) continueForm.mode.value = mode;
+}
+continueForm.group_name.addEventListener('focus', () => syncContinueMode('new'));
+continueForm.group_id.addEventListener('focus', () => syncContinueMode('existing'));
+
+function openContinue(id) {
+  const t = tasks.find((x) => x.id === id);
+  if (!t || !canContinue(t)) return;
+  const open = openTaskGroups(taskGroups, t.project_id);
+  continueForm.dataset.id = id;
+  $('#continue-task').textContent = t.task_name;
+  continueForm.group_name.value = t.task_name;
+  continueForm.group_id.innerHTML = open.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+  continueForm.querySelector('[data-continue-existing]').classList.toggle('hidden', !open.length);
+  // Un groupe ouvert du même nom que la tâche : c'est sans doute la suite, on le présélectionne.
+  const sameName = open.find((g) => same(g.name, t.task_name));
+  syncContinueMode(sameName ? 'existing' : 'new');
+  if (sameName) continueForm.group_id.value = sameName.id;
+  $('#continue-error').classList.add('hidden');
+  continueDialog.showModal();
+  if (!sameName) continueForm.group_name.select();
+}
+
+
+continueForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const err = $('#continue-error');
+  err.classList.add('hidden');
+  const t = tasks.find((x) => x.id === continueForm.dataset.id);
+  if (!t) { continueDialog.close(); return; }
+  const isNew = continueForm.mode.value !== 'existing';
+  const name = continueForm.group_name.value.trim();
+  const problem = isNew ? groupNameError(taskGroups, t.project_id, name) : (continueForm.group_id.value ? '' : 'Choisis un groupe.');
+  if (problem) { err.textContent = problem; err.classList.remove('hidden'); return; }
+  continueDialog.close();
+  run(async () => {
+    const group = isNew
+      ? (await api('task_groups', '', { method: 'POST', body: { project_id: t.project_id, name }, prefer: 'return=representation' }))[0]
+      : taskGroups.find((g) => g.id === continueForm.group_id.value);
+    if (isNew) taskGroups.push(group);
+    await db.update(t.id, { task_group_id: group.id });
+    t.task_group_id = group.id;
+    render();
+    toast(isNew ? `Groupe « ${group.name} » créé` : `Séance ajoutée au groupe « ${group.name} »`, 'success', {
+      label: 'Annuler',
+      run: () => undoContinue(t.id, isNew ? group.id : null),
+    });
+  });
+});
+
+// Annulation : la tâche quitte le groupe ; un groupe créé à l'instant est supprimé.
+function undoContinue(taskId, createdGroupId) {
+  const t = tasks.find((x) => x.id === taskId);
+  if (!t) return;
+  const groupId = t.task_group_id;
+  t.task_group_id = null;
+  const removed = createdGroupId ? taskGroups.find((g) => g.id === createdGroupId) : null;
+  if (removed) taskGroups = taskGroups.filter((g) => g.id !== createdGroupId);
+  render();
+  run(async () => {
+    await db.update(taskId, { task_group_id: null });
+    if (removed) await api('task_groups', `?id=eq.${createdGroupId}`, { method: 'DELETE' });
+  }, () => { t.task_group_id = groupId; if (removed) taskGroups.push(removed); });
+}
+
+$('#continue-cancel').addEventListener('click', () => continueDialog.close());
+continueDialog.addEventListener('click', (e) => { if (e.target === continueDialog) continueDialog.close(); });
 
 // Rétablir une tâche consignée dans le planning, tant que la semaine qui la compte n'est pas close.
 function unconsignTask(id) {
@@ -2096,6 +2203,11 @@ function openEdit(id) {
   editForm.task_name.value = t.task_name;
   editForm.estimated_hours.value = t.estimated_hours;
   editForm.actual_hours.value = t.actual_hours ?? '';
+  const choices = groupChoices(taskGroups, t.project_id, t.task_group_id);
+  editForm.task_group_id.innerHTML = '<option value="">Aucun groupe</option>'
+    + choices.map((g) => `<option value="${g.id}">${esc(g.name)}${g.closed_at ? ' (clos)' : ''}</option>`).join('');
+  editForm.task_group_id.value = t.task_group_id ?? '';
+  editForm.querySelector('[data-group-field]').classList.toggle('hidden', !choices.length);
   editForm.day_of_week.value = t.day_of_week ?? '';
   editForm.start_time.value = t.start_time ?? '';
   editForm.meeting_url.value = t.meeting_url ?? '';
@@ -2142,6 +2254,10 @@ editForm.addEventListener('submit', async (e) => {
       day_of_week: f.day_of_week.value || null,
       ...((f.day_of_week.value || null) !== t.day_of_week ? { group_rank: null } : {}),
     };
+    // Groupe (Lot 40) : envoyé seulement s'il change ; un groupe d'un autre projet est retiré si le projet change.
+    const group = taskGroups.find((g) => g.id === f.task_group_id.value);
+    const groupId = group && group.project_id === project.id ? group.id : null;
+    if (groupId !== (t.task_group_id ?? null)) fields.task_group_id = groupId;
     // Modèle de série = la tâche telle qu'enregistrée (heure et lien conservés s'ils sont masqués).
     const template = {
       project_id: fields.project_id,
@@ -2452,8 +2568,8 @@ projectEditForm.addEventListener('submit', async (e) => {
 });
 
 // Suppression définitive depuis les Archives (Lot 24), toujours confirmée.
-const archiveState = () => ({ projects, tasks, history, comments, links, recurrences });
-const applyArchiveState = (st) => ({ projects, tasks, history, comments, links, recurrences } = st);
+const archiveState = () => ({ projects, tasks, history, comments, links, recurrences, taskGroups });
+const applyArchiveState = (st) => ({ projects, tasks, history, comments, links, recurrences, taskGroups } = st);
 
 async function deleteArchivedProject(id) {
   const p = projects.find((x) => x.id === id);
@@ -4299,6 +4415,9 @@ const TOURS = {
       { id: 'board', targetSelector: '#board', placement: 'bottom', lot: 'Lot 1',
         title: 'Le planning de la semaine',
         content: 'Glisse les cartes d’un jour à l’autre, ou un conteneur par son en-tête pour réordonner la journée. Survole une carte pour la dupliquer (⧉), la modifier (✎) ou la renvoyer dans le sas (×), et coche-la une fois terminée : elle passe sous les tâches à faire.' },
+      { id: 'continue', targetSelector: '#board [data-continue]', placement: 'bottom', lot: 'Lot 40',
+        title: 'Temps passé, travail pas fini',
+        content: 'Sur une tâche cochée, « À poursuivre » la range dans un groupe du projet : un nouveau, ou un groupe encore ouvert. Ses séances portent ensuite une pastille au nom du groupe ; au survol, le rang de la séance et le temps cumulé.' },
       { id: 'week-zone', targetSelector: '#week-zone-panel', placement: 'top', lot: 'Lot 38',
         title: 'La zone « Cette semaine »',
         content: 'Pour une tâche prévue cette semaine sans jour précis : choisis « Semaine (sans jour) » dans la liste des jours, ou glisse-la ici depuis un jour ou le sas. Un clic sur la barre déplie la zone ; elle s’ouvre aussi toute seule pendant un glissement.' },
@@ -4507,6 +4626,13 @@ async function start() {
     ]);
     render();
   });
+  // Groupes chargés à part (Lot 40) : sans leur table (SQL pas encore exécuté), le planning fonctionne sans eux.
+  try {
+    taskGroups = await db.listTaskGroups();
+    render();
+  } catch (ex) {
+    console.error(ex);
+  }
   // Bloc-notes chargé à part : sans sa table (SQL du Lot 25 pas encore exécuté), le reste de l'application fonctionne.
   try {
     notes = await db.listNotes();

@@ -2038,3 +2038,61 @@ describe('temps déjà passé à la création', () => {
     assert.throws(() => L.spentInput({ spent: true, actual: '-1', day: 'Lundi', recurrence: '' }), /Heures invalides/);
   });
 });
+
+// ---- Lot 40 : groupes de tâches ----
+describe('groupes de tâches', () => {
+  const g = (id, name, projectId = 'p1', closed = null) => ({ id, name, project_id: projectId, closed_at: closed, created_at: '2026-11-01T00:00:00Z' });
+  const groups = [g('g1', 'Intégration'), g('g2', 'Audit'), g('g3', 'Ancien', 'p1', '2026-11-20T00:00:00Z'), g('g4', 'Ailleurs', 'p2')];
+  const s = (id, created, over) => task({ id, task_group_id: 'g1', created_at: created, ...over });
+
+  test('groupes ouverts d’un projet, triés par nom', () => {
+    assert.deepEqual(L.openTaskGroups(groups, 'p1').map((x) => x.id), ['g2', 'g1']);
+    assert.deepEqual(L.openTaskGroups(groups, 'p9'), []);
+  });
+
+  test('choix du sélecteur : groupes ouverts du projet, plus le groupe actuel même clos', () => {
+    assert.deepEqual(L.groupChoices(groups, 'p1', 'g3').map((x) => x.id), ['g2', 'g1', 'g3']);
+    assert.deepEqual(L.groupChoices(groups, 'p1', 'g1').map((x) => x.id), ['g2', 'g1']);
+    assert.deepEqual(L.groupChoices(groups, 'p1', null).map((x) => x.id), ['g2', 'g1']);
+  });
+
+  test('séances : planning et archives réunis, sans doublon, de la plus ancienne à la plus récente', () => {
+    const a = s('a', '2026-11-02T08:00:00Z', { is_completed: true, archived_at: '2026-11-09' });
+    const b = s('b', '2026-11-24T08:00:00Z', { is_completed: true });
+    const c = s('c', '2026-11-30T08:00:00Z');
+    const other = task({ id: 'x', task_group_id: 'g2' });
+    assert.deepEqual(L.groupSessions('g1', [c, b, other], [a, b]).map((t) => t.id), ['a', 'b', 'c']);
+    assert.equal(L.sessionRank('c', 'g1', [c, b], [a]), 3);
+    assert.equal(L.sessionRank('zz', 'g1', [c, b], [a]), 0);
+  });
+
+  test('bilan : seules les séances cochées comptent leur temps (passé, sinon prévu)', () => {
+    const tasks = [
+      s('b', '2026-11-24T08:00:00Z', { is_completed: true, estimated_hours: 2, actual_hours: 3 }),
+      s('c', '2026-11-30T08:00:00Z', { is_completed: false, estimated_hours: 4 }),
+    ];
+    const history = [s('a', '2026-11-02T08:00:00Z', { is_completed: true, estimated_hours: 2, archived_at: '2026-11-09' })];
+    assert.deepEqual(L.groupStats('g1', tasks, history), { done: 2, planned: 1, hours: 5 });
+    assert.deepEqual(L.groupStats('g9', tasks, history), { done: 0, planned: 0, hours: 0 });
+  });
+
+  test('« À poursuivre » : tâche cochée du planning, d’un projet, pas encore dans un groupe', () => {
+    assert.equal(L.canContinue(task({ is_completed: true })), true);
+    assert.equal(L.canContinue(task({ is_completed: false })), false);
+    assert.equal(L.canContinue(task({ is_completed: true, task_group_id: 'g1' })), false);
+    assert.equal(L.canContinue(task({ is_completed: true, project_id: null })), false);
+    assert.equal(L.canContinue(task({ is_completed: true, archived_at: '2026-11-09' })), false);
+  });
+
+  test('nom d’un nouveau groupe : obligatoire, unique parmi les groupes ouverts du projet', () => {
+    assert.match(L.groupNameError(groups, 'p1', '  '), /nom/i);
+    assert.match(L.groupNameError(groups, 'p1', ' intégration '), /existe déjà/);
+    assert.equal(L.groupNameError(groups, 'p1', 'Ancien'), ''); // le groupe clos ne bloque pas
+    assert.equal(L.groupNameError(groups, 'p2', 'Intégration'), '');
+  });
+
+  test('suppression d’un projet : ses groupes partent avec lui', () => {
+    const state = { projects: [project('p1', 'A', 'Acme')], tasks: [], history: [], comments: [], links: [], recurrences: [], taskGroups: groups };
+    assert.deepEqual(L.withoutProject(state, 'p1').taskGroups.map((x) => x.id), ['g4']);
+  });
+});
