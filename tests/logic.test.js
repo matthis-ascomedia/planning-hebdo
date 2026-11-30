@@ -2143,3 +2143,36 @@ describe('groupes dans le sas', () => {
     assert.deepEqual(L.groupsToClose(groups, 'p1').map((x) => x.id), ['g1']);
   });
 });
+
+// ---- Lot 42 : groupe choisi à la création, groupes de la page projet ----
+describe('groupes : création et page projet', () => {
+  const projects = [project('p1', 'Site vitrine', 'Acme'), project('p2', 'Site vitrine', 'Globex')];
+  const g = (id, name, projectId = 'p1', closed = null) => ({ id, name, project_id: projectId, closed_at: closed });
+
+  test('projet existant saisi dans le formulaire : client et projet, sans tenir compte de la casse', () => {
+    assert.equal(L.findProject(projects, ' acme', 'SITE VITRINE ').id, 'p1');
+    assert.equal(L.findProject(projects, 'Globex', 'Site vitrine').id, 'p2');
+    assert.equal(L.findProject(projects, 'Acme', 'Refonte'), null);
+    assert.equal(L.findProject(projects, '', 'Site vitrine'), null);
+  });
+
+  test('page projet : groupes ouverts par nom, clos du plus récent au plus ancien', () => {
+    const groups = [g('a', 'Zeta'), g('b', 'Alpha'), g('c', 'Vieux', 'p1', '2026-10-01'), g('d', 'Récent', 'p1', '2026-11-20'), g('e', 'Ailleurs', 'p2')];
+    const r = L.projectGroups(groups, 'p1');
+    assert.deepEqual(r.open.map((x) => x.id), ['b', 'a']);
+    assert.deepEqual(r.closed.map((x) => x.id), ['d', 'c']);
+  });
+
+  test('supprimer un groupe : il disparaît, ses séances (planning et archives) sont détachées, pas supprimées', () => {
+    const state = {
+      taskGroups: [g('g1', 'A'), g('g2', 'B')],
+      tasks: [task({ id: 't1', task_group_id: 'g1' }), task({ id: 't2', task_group_id: 'g2' })],
+      history: [task({ id: 'h1', task_group_id: 'g1', archived_at: '2026-11-09' })],
+    };
+    const r = L.withoutTaskGroup(state, 'g1');
+    assert.deepEqual(r.taskGroups.map((x) => x.id), ['g2']);
+    assert.deepEqual(r.tasks.map((t) => [t.id, t.task_group_id]), [['t1', null], ['t2', 'g2']]);
+    assert.deepEqual(r.history.map((t) => [t.id, t.task_group_id]), [['h1', null]]);
+    assert.equal(state.tasks[0].task_group_id, 'g1'); // l'état reçu n'est pas modifié
+  });
+});

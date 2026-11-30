@@ -312,6 +312,25 @@
   // Archiver un projet clôt d'office ses groupes encore ouverts.
   const groupsToClose = (groups, projectId) => groups.filter((g) => g.project_id === projectId && !g.closed_at);
 
+  // ---- Lot 42 : groupe choisi à la création, groupes de la page projet ----
+  // Projet existant correspondant au client et au projet saisis (casse et espaces ignorés) ; null sinon.
+  const findProject = (projects, client, project) => (String(client ?? '').trim() && String(project ?? '').trim()
+    ? projects.find((p) => same(p.name, project) && same(p.clients?.name ?? '', client)) ?? null
+    : null);
+
+  // Groupes d'un projet : ouverts par nom, clos du plus récemment clos au plus ancien.
+  function projectGroups(groups, projectId) {
+    const closed = groups.filter((g) => g.project_id === projectId && g.closed_at)
+      .sort((a, b) => String(b.closed_at).localeCompare(String(a.closed_at)));
+    return { open: openTaskGroups(groups, projectId), closed };
+  }
+
+  // État sans un groupe : ses séances restent, détachées (comme le fait la base : on delete set null).
+  function withoutTaskGroup(state, groupId) {
+    const detach = (t) => (t.task_group_id === groupId ? { ...t, task_group_id: null } : t);
+    return { ...state, taskGroups: state.taskGroups.filter((g) => g.id !== groupId), tasks: state.tasks.map(detach), history: state.history.map(detach) };
+  }
+
   function groupNameError(groups, projectId, name) {
     if (!String(name ?? '').trim()) return 'Le nom du groupe est obligatoire.';
     if (openTaskGroups(groups, projectId).some((g) => same(g.name, name))) return 'Ce groupe existe déjà (ouvert) dans ce projet.';
@@ -1269,7 +1288,7 @@ ${String(note ?? '').trim()}`;
     LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
     clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
     comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, weekSynthesis, WEEK, dayLabel, dayOrder, zoneSummary, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, isLastOfMonth, matchesRule, dueOccurrences, recurrenceLabel, RANKS,
-    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, groupSessions, sessionRank, groupStats, canContinue, groupNameError, sessionRow, pendingSessions, groupsToClose, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, groupSessions, sessionRank, groupStats, canContinue, groupNameError, sessionRow, pendingSessions, groupsToClose, findProject, projectGroups, withoutTaskGroup, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
     normalizeText, searchEntities, filterProjects, groupByClient, normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
     pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
     initialsOf, clientProjectRows, clientWeek, clientConsigned, clientOverview, clientCards, defaultClientFilter, projectOverview, sasSummary, parkedVisible,

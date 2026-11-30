@@ -9,7 +9,7 @@ const { DAYS, same, suggestProjects: suggestFrom, projectSuggestions, duplicateR
   LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
   clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
   comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, dueOccurrences, recurrenceLabel,
-  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, sessionRank, groupStats, canContinue, groupNameError, groupSessions, sessionRow, pendingSessions, groupsToClose, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, sessionRank, groupStats, canContinue, groupNameError, groupSessions, sessionRow, pendingSessions, groupsToClose, findProject, projectGroups, withoutTaskGroup, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
   normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
   searchEntities, filterProjects, groupByClient,
   pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
@@ -29,6 +29,14 @@ const PROJECT_SELECT = '*,clients(id,name)';
 
 // Journal des mises à jour (skill mdui-onboarding-overlays) — une entrée par lot livré.
 const CHANGELOG = [
+  {
+    version: '1.42.0', type: 'mineure', lot: 'Lot 42', date: '2026-11-30',
+    items: [
+      'Planning : quand le client et le projet saisis ont des groupes ouverts, le formulaire d’ajout propose « Groupe » pour créer directement une séance. Choisir un groupe reprend son nom pour la tâche, modifiable. Fonctionne aussi avec « Temps déjà passé ».',
+      'Page projet : une section « Groupes » liste les groupes ouverts, puis les groupes clos (repliés), avec les séances faites, le temps passé et les séances prévues.',
+      'Depuis cette section : « Clore », « Rouvrir » (le groupe revient dans le sas) et × pour supprimer un groupe. Ses séances sont conservées avec leur temps passé, simplement détachées.',
+    ],
+  },
   {
     version: '1.41.0', type: 'mineure', lot: 'Lot 41', date: '2026-11-30',
     items: [
@@ -1041,6 +1049,7 @@ function render() {
   $('#clients-list').innerHTML = clients.map((c) => `<option value="${esc(c.name)}"></option>`).join('');
   fillProjectList($('#add-form').client_name.value);
   syncProjectEstimate($('#add-form'));
+  syncAddGroups($('#add-form'));
 }
 
 // Suggestions de projets (datalist partagée) : ceux du client saisi d'abord (en cours, puis terminés), puis les autres.
@@ -1052,7 +1061,10 @@ document.addEventListener('focusin', (e) => {
   if (e.target.matches?.('input[list="projects-list"]')) fillProjectList(e.target.form?.client_name?.value);
 });
 document.addEventListener('input', (e) => {
-  if (e.target.form?.id === 'add-form' && (e.target.name === 'client_name' || e.target.name === 'project_name')) syncProjectEstimate(e.target.form);
+  if (e.target.form?.id === 'add-form' && (e.target.name === 'client_name' || e.target.name === 'project_name')) {
+    syncProjectEstimate(e.target.form);
+    syncAddGroups(e.target.form);
+  }
   if (e.target.name === 'client_name' && e.target.form?.project_name?.getAttribute('list') === 'projects-list') fillProjectList(e.target.value);
 });
 
@@ -1383,6 +1395,7 @@ $('#add-form').addEventListener('submit', (e) => {
     meeting_url: meeting?.meeting_url ?? null,
     recurrence,
     ...spent,
+    task_group_id: f.task_group_id.value || null,
   };
   // Tâche ajoutée directement dans le sas : on demande dans quel projet la ranger.
   if (!draft.day_of_week) return openAssign(draft);
@@ -1406,8 +1419,31 @@ function resetAddForm() {
   syncRecurrenceFields(f);
   syncSpentFields(f);
   syncProjectEstimate(f);
+  f.task_group_id.value = '';
+  syncAddGroups(f);
   f.task_name.focus();
 }
+
+// Sélecteur « Groupe » du formulaire d'ajout (Lot 42) : visible si le client + projet saisis désignent un projet
+// existant qui a des groupes ouverts. Le choix en cours est gardé tant qu'il reste valable.
+function syncAddGroups(form) {
+  const p = findProject(projects, form.client_name.value, form.project_name.value);
+  const open = p ? openTaskGroups(taskGroups, p.id) : [];
+  const select = form.task_group_id;
+  const keep = open.some((g) => g.id === select.value) ? select.value : '';
+  const html = '<option value="">Aucun groupe</option>' + open.map((g) => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+  if (select.innerHTML !== html) select.innerHTML = html;
+  select.value = keep;
+  form.querySelector('[data-add-group]').classList.toggle('hidden', !open.length);
+}
+
+// Choisir un groupe préremplit le nom de la tâche (si vide, ou s'il reprenait le nom d'un autre groupe).
+document.addEventListener('change', (e) => {
+  if (e.target.form?.id !== 'add-form' || e.target.name !== 'task_group_id') return;
+  const f = e.target.form;
+  const g = taskGroups.find((x) => x.id === e.target.value);
+  if (g && (!f.task_name.value.trim() || taskGroups.some((x) => same(x.name, f.task_name.value)))) f.task_name.value = g.name;
+});
 
 // Le champ « temps estimé » n'apparaît que si client + projet saisis n'existent pas encore (projet créé à l'ajout).
 function syncProjectEstimate(form) {
@@ -1436,6 +1472,8 @@ async function createTask(project, draft) {
     day_of_week: draft.day_of_week,
     is_completed: draft.is_completed ?? false,
     actual_hours: draft.actual_hours ?? null,
+    // Groupe choisi (Lot 42) : seulement s'il appartient bien au projet retenu (le sas peut proposer un autre projet).
+    ...(taskGroups.some((g) => g.id === draft.task_group_id && g.project_id === project.id) ? { task_group_id: draft.task_group_id } : {}),
     label_ids: draft.label_ids ?? [],
     start_time: draft.start_time ?? null,
     meeting_url: draft.meeting_url ?? null,
@@ -2070,6 +2108,8 @@ function prefillAdd(project, day) {
   f.client_name.value = project.clients.name;
   f.project_name.value = project.name;
   if (day) f.day_of_week.value = day;
+  syncProjectEstimate(f);
+  syncAddGroups(f);
   f.task_name.focus();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -2488,6 +2528,7 @@ $('#project-view').addEventListener('click', () => {
 const PAST_VISIBLE = 5;
 let ppFor = ''; // projet affiché : en changer replie l'historique
 let ppShowPast = false;
+let ppShowClosedGroups = false; // groupes clos de la page projet dépliés (Lot 42)
 const currentProjectId = () => (currentRoute() === 'projets' ? routeParam(location.hash) : '');
 
 function ppTaskHTML(t, detail) {
@@ -2524,7 +2565,7 @@ function renderProjectPage() {
   $('#project-page').classList.toggle('hidden', !p);
   $('#pp-missing').classList.toggle('hidden', !(onPage && !p && projects.length));
   if (!p) return;
-  if (ppFor !== p.id) { ppFor = p.id; ppShowPast = false; }
+  if (ppFor !== p.id) { ppFor = p.id; ppShowPast = false; ppShowClosedGroups = false; }
   const o = projectOverview(p, tasks, history);
   const done = p.status === 'termine';
 
@@ -2575,7 +2616,78 @@ function renderProjectPage() {
     row('Temps estimé', p.estimated_hours == null ? '—' : fmtH(p.estimated_hours)),
     row('Devis', p.quote_url ? `<a href="${esc(p.quote_url)}" target="_blank" rel="noopener noreferrer" class="hover:underline">${esc(p.quote_label || 'Devis')}</a>` : '—'),
   ].join('');
+  renderProjectGroups(p);
 }
+
+// ---- Groupes de la page projet (Lot 42) : ouverts, puis clos (repliés) ; clore, rouvrir, supprimer ----
+
+function ppGroupRowHTML(g) {
+  const s = groupStats(g.id, tasks, history);
+  const detail = [plural(s.done, 'séance'), `${fmtH(s.hours)} passées`, s.planned && plural(s.planned, 'prévue'),
+    g.closed_at && `close le ${fmtDate(g.closed_at, SHORT_DATE)}`].filter(Boolean).join(' · ');
+  const btn = 'shrink-0 text-xs text-slate-500 hover:text-slate-900 px-1 py-1 rounded transition';
+  return `
+    <li class="flex items-center gap-2 py-1.5 border-t border-slate-100 first:border-0">
+      <span class="shrink-0 ${g.closed_at ? 'text-slate-400' : 'text-indigo-600'}">${STACK_ICON}</span>
+      <span class="min-w-0 flex-1">
+        <span class="block text-sm font-medium break-words ${g.closed_at ? 'text-slate-500' : ''}">${esc(g.name)}</span>
+        <span class="block text-[11px] text-slate-500 tabular-nums">${detail}</span>
+      </span>
+      ${g.closed_at
+        ? `<button type="button" class="${btn}" data-reopen-group="${g.id}" title="Rouvrir : le groupe revient dans le sas">Rouvrir</button>`
+        : `<button type="button" class="${btn}" data-close-group="${g.id}" title="Clore le groupe : le travail est terminé">Clore</button>`}
+      <button type="button" class="shrink-0 text-slate-300 hover:text-red-500 text-base leading-none px-1 transition" data-delete-group="${g.id}"
+        title="Supprimer le groupe (ses séances sont conservées)" aria-label="Supprimer le groupe ${esc(g.name)}">×</button>
+    </li>`;
+}
+
+function renderProjectGroups(p) {
+  const { open, closed } = projectGroups(taskGroups, p.id);
+  $('#pp-groups-section').classList.toggle('hidden', !open.length && !closed.length);
+  $('#pp-groups-count').textContent = open.length + closed.length;
+  $('#pp-groups').innerHTML = `
+    <ul>${open.map(ppGroupRowHTML).join('') || '<li class="py-1.5 text-sm text-slate-400">Aucun groupe ouvert.</li>'}</ul>
+    ${closed.length ? `
+    <div class="mt-2 pt-2 border-t border-slate-100">
+      <button type="button" data-pp-closed-groups class="text-xs text-slate-500 hover:text-slate-900 px-1 py-1 transition">${ppShowClosedGroups ? 'Masquer' : 'Afficher'} ${closed.length > 1 ? `les ${closed.length} groupes clos` : 'le groupe clos'}</button>
+      ${ppShowClosedGroups ? `<ul class="mt-1">${closed.map(ppGroupRowHTML).join('')}</ul>` : ''}
+    </div>` : ''}`;
+}
+
+// Supprimer un groupe, après confirmation : ses séances restent (planning et archives), simplement détachées.
+async function deleteTaskGroup(id) {
+  const g = taskGroups.find((x) => x.id === id);
+  if (!g) return;
+  const n = groupStats(id, tasks, history);
+  const count = n.done + n.planned;
+  const ok = await askConfirm({
+    title: `Supprimer le groupe « ${g.name} » ?`,
+    message: count
+      ? `${count > 1 ? `Ses ${count} séances sont conservées` : 'Sa séance est conservée'}, avec leur temps passé : elles ne seront simplement plus regroupées.`
+      : 'Il n’a aucune séance.',
+    confirmLabel: 'Supprimer le groupe',
+    danger: true,
+  });
+  if (!ok) return;
+  const snapshot = { taskGroups, tasks, history };
+  ({ taskGroups, tasks, history } = withoutTaskGroup(snapshot, id));
+  render();
+  run(async () => {
+    await groupCall(() => api('task_groups', `?id=eq.${id}`, { method: 'DELETE' }));
+    toast(`Groupe « ${g.name} » supprimé`);
+  }, () => { ({ taskGroups, tasks, history } = snapshot); });
+}
+
+$('#pp-groups').addEventListener('click', (e) => {
+  if (e.target.closest('[data-pp-closed-groups]')) { ppShowClosedGroups = !ppShowClosedGroups; return renderProjectPage(); }
+  const closeId = e.target.closest('[data-close-group]')?.dataset.closeGroup;
+  if (closeId) return closeTaskGroup(closeId);
+  const reopenId = e.target.closest('[data-reopen-group]')?.dataset.reopenGroup;
+  const g = reopenId && taskGroups.find((x) => x.id === reopenId);
+  if (g) return setGroupClosed(g, null, `Groupe « ${g.name} » rouvert`);
+  const deleteId = e.target.closest('[data-delete-group]')?.dataset.deleteGroup;
+  if (deleteId) deleteTaskGroup(deleteId);
+});
 
 $('#pp-edit').addEventListener('click', () => editProject(currentProjectId()));
 $('#pp-add-link').addEventListener('click', () => { editProject(currentProjectId()); $('#link-form').label.focus(); });
@@ -4526,6 +4638,9 @@ const TOURS = {
       { id: 'already-spent', targetSelector: '#add-form [data-spent-fields]', placement: 'bottom', lot: 'Lot 39',
         title: 'Temps déjà passé',
         content: 'Pour noter un travail déjà fait, coche « Temps déjà passé » : la tâche arrive cochée dans le planning. Indique le temps réellement passé, ou laisse vide pour compter les heures prévues. Impossible dans le sas ou avec une répétition.' },
+      { id: 'add-group', targetSelector: '#add-form [data-add-group]', placement: 'bottom', lot: 'Lot 42',
+        title: 'Ajouter une séance à un groupe',
+        content: 'Quand le projet saisi a des groupes ouverts, choisis-en un ici : la tâche devient une séance du groupe et reprend son nom. La page du projet liste ses groupes, ouverts et clos.' },
       { id: 'labels', targetSelector: '#add-form [data-label-picker]', placement: 'bottom', lot: 'Lot 14',
         title: 'Étiquettes et réunions',
         content: 'Coche une ou plusieurs étiquettes : la carte prend la teinte de la plus prioritaire. Avec « Réunion », indique l’heure et le lien du salon : la carte affiche l’heure et un bouton « Rejoindre ». Les étiquettes se gèrent dans Réglages.' },

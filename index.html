@@ -200,6 +200,12 @@
               class="hidden w-52 px-3 py-1.5 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none" />
             <span data-spent-hint class="hidden text-xs text-slate-500">vide : les heures prévues comptent</span>
           </div>
+          <div data-add-group data-lot="Lot 42" class="hidden col-span-2 sm:col-span-6 flex flex-wrap items-center gap-2">
+            <span class="text-xs text-slate-500">Groupe</span>
+            <select name="task_group_id" aria-label="Groupe de la tâche (séance d’un travail en cours)"
+              class="min-w-0 max-w-xs px-2.5 py-1.5 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none"></select>
+            <span class="text-xs text-slate-400">séance d’un travail suivi sur plusieurs jours</span>
+          </div>
           <div data-project-estimate data-lot="Lot 22" class="hidden col-span-2 sm:col-span-6 flex flex-wrap items-center gap-2">
             <span class="text-xs text-slate-500">Nouveau projet : temps estimé</span>
             <input name="project_hours" type="number" min="0" step="0.5" inputmode="decimal" placeholder="Heures (facultatif)" aria-label="Temps estimé du nouveau projet, en heures"
@@ -463,6 +469,11 @@
           </section>
 
           <div class="min-w-0 space-y-5">
+            <!-- Groupes de tâches (Lot 42) : ouverts, puis clos (repliés) -->
+            <section id="pp-groups-section" data-lot="Lot 42" class="hidden bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+              <h3 class="text-sm font-semibold">Groupes <span id="pp-groups-count" class="ml-1 text-xs font-medium text-slate-500 tabular-nums">0</span></h3>
+              <div id="pp-groups" class="mt-2"></div>
+            </section>
             <section class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
               <div class="flex items-center justify-between gap-2">
                 <h3 class="text-sm font-semibold">Accès rapide</h3>
