@@ -9,7 +9,7 @@ const { DAYS, same, suggestProjects: suggestFrom, projectSuggestions, duplicateR
   LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
   clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
   comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, dueOccurrences, recurrenceLabel,
-  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, sessionRank, groupStats, canContinue, groupNameError, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, sessionRank, groupStats, canContinue, groupNameError, groupSessions, sessionRow, pendingSessions, groupsToClose, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
   normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
   searchEntities, filterProjects, groupByClient,
   pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
@@ -29,6 +29,16 @@ const PROJECT_SELECT = '*,clients(id,name)';
 
 // Journal des mises à jour (skill mdui-onboarding-overlays) — une entrée par lot livré.
 const CHANGELOG = [
+  {
+    version: '1.41.0', type: 'mineure', lot: 'Lot 41', date: '2026-11-30',
+    items: [
+      'Sas d’attente : les groupes ouverts s’affichent en tête du dossier de leur projet, avec le nombre de séances faites, le temps passé et les séances prévues. Un projet garde sa place dans le sas tant qu’il a un groupe ouvert.',
+      'Glisse un groupe sur un jour ou sur « Cette semaine » : une nouvelle séance est créée (nom du groupe, heures et étiquettes de la dernière séance). Le groupe reste dans le sas ; « Annuler » retire la séance.',
+      '« Clore » retire le groupe du sas quand le travail est fini. Les séances pas encore cochées sont signalées et restent dans le planning. « Annuler » le rouvre.',
+      'Archiver un projet clôt aussi ses groupes ouverts.',
+      'Si la base n’a pas encore la migration du Lot 40, un message clair indique le script à exécuter au lieu d’une erreur technique.',
+    ],
+  },
   {
     version: '1.40.0', type: 'mineure', lot: 'Lot 40', date: '2026-11-30',
     items: [
@@ -608,6 +618,18 @@ function recurrenceBadgeHTML(t) {
 const STACK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" class="w-3 h-3 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2 14 5 8 8 2 5z"/><path d="m2 8 6 3 6-3"/><path d="m2 11 6 3 6-3"/></svg>';
 const taskGroupOf = (t) => (t.task_group_id ? taskGroups.find((g) => g.id === t.task_group_id) : null);
 
+// Appel Supabase touchant aux groupes : une base sans la migration du Lot 40 donne un message clair (pas le JSON brut).
+async function groupCall(fn) {
+  try {
+    return await fn();
+  } catch (ex) {
+    if (/task_group/.test(ex.message) && /PGRST20[45]|schema cache/.test(ex.message)) {
+      throw new Error('Groupes de tâches pas encore installés : exécute supabase/lot-40-groupes.sql dans Supabase (SQL Editor), puis recharge la page.');
+    }
+    throw ex;
+  }
+}
+
 // Pastille d'une séance : nom du groupe ; au survol, son rang et le temps cumulé du groupe. Clic : page du projet.
 function taskGroupBadgeHTML(t) {
   const g = taskGroupOf(t);
@@ -1058,6 +1080,27 @@ let sasQuery = '';
 
 const sasExpanded = new Set(); // projets dont toutes les tâches rangées sont affichées
 
+// Groupes ouverts d'un projet du sas (Lot 41), au-dessus des tâches rangées : à glisser sur un jour pour ajouter une séance.
+function sasGroupsHTML(p) {
+  const open = openTaskGroups(taskGroups, p.id);
+  if (!open.length) return '';
+  return `<div class="mt-1.5 flex flex-col gap-1" data-lot="Lot 41">${open.map((g) => {
+    const s = groupStats(g.id, tasks, history);
+    const detail = [plural(s.done, 'séance'), `${fmtH(s.hours)} passées`, s.planned && plural(s.planned, 'prévue')].filter(Boolean).join(' · ');
+    return `
+      <div class="taskgroup group flex items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50/70 px-1.5 py-1.5 cursor-grab active:cursor-grabbing hover:bg-indigo-50 transition"
+           draggable="true" data-taskgroup="${g.id}" title="Glisse le groupe sur un jour pour y ajouter une séance">
+        <span class="shrink-0 text-indigo-600">${STACK_ICON}</span>
+        <span class="min-w-0 flex-1">
+          <span class="block text-sm font-medium text-indigo-900 break-words">${esc(g.name)}</span>
+          <span class="block text-[11px] text-indigo-700/80 tabular-nums">${detail}</span>
+        </span>
+        <button type="button" data-close-group="${g.id}" title="Clore le groupe : le travail est terminé"
+          class="shrink-0 text-[11px] font-medium rounded px-1.5 py-0.5 border border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-700 hover:text-white hover:border-indigo-700 transition">Clore</button>
+      </div>`;
+  }).join('')}</div>`;
+}
+
 // Ligne d'un projet du sas : nom, type, Ouvrir / Archiver, liens rapides, temps, tâches rangées (3 visibles puis « + n autres »).
 function sasProjectHTML(p, list) {
   const { shown, more } = parkedVisible(list, sasExpanded.has(p.id));
@@ -1075,8 +1118,9 @@ function sasProjectHTML(p, list) {
       </div>
       ${ls.length ? `<div class="mt-1.5 flex flex-wrap gap-1" data-lot="Lot 31">${ls.map(clientLinkChip).join('')}</div>` : ''}
       ${budgetHTML(p, list)}
+      ${sasGroupsHTML(p)}
       <div class="mt-1 flex flex-col">
-        ${shown.length ? shown.map(parkedHTML).join('') : '<p class="px-1.5 py-1 text-xs text-slate-400">Aucune tâche rangée.</p>'}
+        ${shown.length ? shown.map(parkedHTML).join('') : openTaskGroups(taskGroups, p.id).length ? '' : '<p class="px-1.5 py-1 text-xs text-slate-400">Aucune tâche rangée.</p>'}
         ${toggle ? `<button type="button" data-sas-more="${p.id}" class="self-start px-1.5 py-1 text-xs text-slate-500 hover:text-slate-900 transition">${toggle}</button>` : ''}
       </div>`;
 }
@@ -1141,7 +1185,7 @@ function projectPendingHTML(p) {
 
 // Sas d'attente : projets en cours sans tâche planifiée dans la semaine, ou ayant des tâches rangées dans leur dossier.
 function renderWaiting() {
-  const waiting = filterProjects(sortFolders(waitingProjects(projects, tasks)), sasQuery);
+  const waiting = filterProjects(sortFolders(waitingProjects(projects, tasks, taskGroups)), sasQuery);
   const groups = sasView === 'client' ? groupByClient(waiting) : [];
   $('#waiting-count').textContent = sasView === 'client' && waiting.length ? `${plural(groups.length, 'client')} · ${plural(waiting.length, 'projet')}` : plural(waiting.length, 'projet');
   document.querySelectorAll('[data-sas-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.sasView === sasView)));
@@ -1723,10 +1767,10 @@ continueForm.addEventListener('submit', (e) => {
   continueDialog.close();
   run(async () => {
     const group = isNew
-      ? (await api('task_groups', '', { method: 'POST', body: { project_id: t.project_id, name }, prefer: 'return=representation' }))[0]
+      ? (await groupCall(() => api('task_groups', '', { method: 'POST', body: { project_id: t.project_id, name }, prefer: 'return=representation' })))[0]
       : taskGroups.find((g) => g.id === continueForm.group_id.value);
     if (isNew) taskGroups.push(group);
-    await db.update(t.id, { task_group_id: group.id });
+    await groupCall(() => db.update(t.id, { task_group_id: group.id }));
     t.task_group_id = group.id;
     render();
     toast(isNew ? `Groupe « ${group.name} » créé` : `Séance ajoutée au groupe « ${group.name} »`, 'success', {
@@ -1818,24 +1862,27 @@ $('#waiting').addEventListener('click', onTaskAction);
 let dragId = null; // tâche en cours de déplacement
 let dragGroup = null; // conteneur client en cours de déplacement : { day, key }
 let dragFolder = null; // projet (dossier du sas) en cours de déplacement
+let dragTaskGroup = null; // groupe de tâches du sas en cours de déplacement (Lot 41) : déposé sur un jour, il crée une séance
 let dropAt = 0; // position d'insertion calculée au survol
 const board = $('#planning-view');
 const indicator = Object.assign(document.createElement('div'), { className: 'drop-indicator h-0.5 -my-1 rounded-full bg-slate-900 pointer-events-none' });
 
 board.addEventListener('dragstart', (e) => {
-  const card = e.target.closest('.card');
-  const group = !card && e.target.closest('.client-group');
-  const folder = !card && !group && e.target.closest('.folder');
-  if (!card && !group && !folder) return;
-  if (card) dragId = card.dataset.id;
+  const tg = e.target.closest('.taskgroup');
+  const card = !tg && e.target.closest('.card');
+  const group = !tg && !card && e.target.closest('.client-group');
+  const folder = !tg && !card && !group && e.target.closest('.folder');
+  if (!tg && !card && !group && !folder) return;
+  if (tg) dragTaskGroup = tg.dataset.taskgroup;
+  else if (card) dragId = card.dataset.id;
   else if (group) dragGroup = { day: group.closest('.col, #week-zone').dataset.day, key: group.dataset.group };
   else dragFolder = folder.dataset.folder;
   weekZoneDragging = true; // la zone « Cette semaine » se déplie pour recevoir le dépôt (après le démarrage du glissement)
   setTimeout(syncWeekZone, 0);
   e.stopPropagation();
   e.dataTransfer.effectAllowed = 'move';
-  e.dataTransfer.setData('text/plain', dragId || dragGroup?.key || dragFolder);
-  const el = card || group || folder;
+  e.dataTransfer.setData('text/plain', dragTaskGroup || dragId || dragGroup?.key || dragFolder);
+  const el = tg || card || group || folder;
   requestAnimationFrame(() => el.classList.add('dragging'));
 });
 
@@ -1843,6 +1890,7 @@ function clearDrag() {
   dragId = null;
   dragGroup = null;
   dragFolder = null;
+  dragTaskGroup = null;
   weekZoneDragging = false;
   syncWeekZone();
   indicator.remove();
@@ -1858,7 +1906,13 @@ const dropTarget = (e) => e.target.closest('.col, #waiting, #week-zone');
 const movingTasks = () => (dragGroup
   ? tasks.filter((t) => t.day_of_week === dragGroup.day && clientKey(t) === dragGroup.key)
   : tasks.filter((t) => t.id === dragId));
-const movingKey = () => dragGroup?.key ?? (dragId ? clientKey(tasks.find((t) => t.id === dragId)) : null);
+const movingKey = () => {
+  if (dragTaskGroup) { // la séance à créer rejoint le conteneur du client du groupe
+    const p = projects.find((x) => x.id === taskGroups.find((g) => g.id === dragTaskGroup)?.project_id);
+    return p ? clientKey({ projects: p }) : null;
+  }
+  return dragGroup?.key ?? (dragId ? clientKey(tasks.find((t) => t.id === dragId)) : null);
+};
 
 // Place l'indicateur parmi les éléments d'une liste (hors élément de même clé) et mémorise l'index.
 // `horizontal` : zone « Cette semaine », dont les conteneurs sont côte à côte (position en x, trait vertical).
@@ -1876,9 +1930,10 @@ const sasReorderable = () => sasView === 'project' && !sasQuery.trim();
 
 board.addEventListener('dragover', (e) => {
   const zone = dropTarget(e);
-  if (!zone || !(dragId || dragGroup || dragFolder)) return;
+  if (!zone || !(dragId || dragGroup || dragFolder || dragTaskGroup)) return;
   const day = zone.dataset.day;
   if (dragFolder && !day && !sasReorderable()) return; // vue par client ou recherche : pas de réordonnancement
+  if (dragTaskGroup && !day) return; // un groupe ne se dépose que sur un jour ou « Cette semaine »
   e.preventDefault();
   document.querySelectorAll('.drag-over').forEach((el) => el !== zone && el.classList.remove('drag-over'));
   zone.classList.add('drag-over');
@@ -1897,10 +1952,15 @@ board.addEventListener('dragover', (e) => {
 
 board.addEventListener('drop', (e) => {
   const zone = dropTarget(e);
-  if (!zone || !(dragId || dragGroup || dragFolder)) return;
+  if (!zone || !(dragId || dragGroup || dragFolder || dragTaskGroup)) return;
   e.preventDefault();
   const day = zone.dataset.day ?? null;
   const at = dropAt;
+  if (dragTaskGroup) {
+    const id = dragTaskGroup;
+    clearDrag();
+    return day ? addSession(id, day, at) : render();
+  }
   if (dragFolder) {
     const id = dragFolder;
     clearDrag();
@@ -1939,6 +1999,27 @@ function placeInDay(moving, day, at) {
   });
 }
 
+// Groupe du sas lâché sur un jour (Lot 41) : nouvelle séance non cochée, à la position du dépôt ; le groupe reste dans le sas.
+function addSession(groupId, day, at) {
+  const g = taskGroups.find((x) => x.id === groupId);
+  const p = g && projects.find((x) => x.id === g.project_id);
+  if (!p) return render();
+  const row = sessionRow(g, p, groupSessions(g.id, tasks, history), day);
+  run(async () => {
+    const [created] = await groupCall(() => db.insert(row));
+    tasks.push(created);
+    placeInDay([created], day, at);
+    toast(`Séance « ${g.name} » ajoutée ${day === WEEK ? 'à cette semaine' : `le ${day.toLowerCase()}`}`, 'success', {
+      label: 'Annuler',
+      run: () => {
+        tasks = tasks.filter((t) => t.id !== created.id);
+        render();
+        run(() => db.remove(created.id), () => { tasks.push(created); });
+      },
+    });
+  });
+}
+
 // Tâches (ou conteneur) lâchées sur le sas : rangées dans le dossier de leur projet.
 function toSas(moving) {
   const prev = moving.map((t) => ({ t, day: t.day_of_week }));
@@ -1952,7 +2033,7 @@ function toSas(moving) {
 
 // Dossier du sas lâché dans le sas : nouvelle position, renumérotation des dossiers (sas_position 1..n).
 function reorderFolder(projectId, at) {
-  const ordered = sortFolders(waitingProjects(projects, tasks));
+  const ordered = sortFolders(waitingProjects(projects, tasks, taskGroups));
   const keys = placeAt(ordered.map((p) => p.id), projectId, at);
   const next = keys.map((id) => ordered.find((p) => p.id === id));
   const patches = folderPatches(next);
@@ -2280,7 +2361,7 @@ editForm.addEventListener('submit', async (e) => {
       await api('recurrences', `?id=eq.${series.id}`, { method: 'PATCH', body: patch });
       Object.assign(series, patch);
     }
-    const updated = await db.updateFull(f.dataset.id, fields);
+    const updated = await groupCall(() => db.updateFull(f.dataset.id, fields));
     tasks = tasks.map((x) => (x.id === updated.id ? updated : x));
     editDialog.close();
     render();
@@ -2300,6 +2381,8 @@ $('#waiting').addEventListener('click', (e) => {
     if (sasExpanded.has(moreId)) sasExpanded.delete(moreId); else sasExpanded.add(moreId);
     return renderWaiting();
   }
+  const closeId = e.target.closest('[data-close-group]')?.dataset.closeGroup;
+  if (closeId) return closeTaskGroup(closeId);
   const openId = e.target.closest('[data-open]')?.dataset.open;
   const finishId = e.target.closest('[data-finish]')?.dataset.finish;
   if (openId) {
@@ -2309,22 +2392,59 @@ $('#waiting').addEventListener('click', (e) => {
   }
 });
 
-// Archivage d'un projet depuis le sas, après confirmation.
+// Clore un groupe (Lot 41) : il quitte le sas. Des séances encore à faire : confirmation, elles restent en place.
+async function closeTaskGroup(id) {
+  const g = taskGroups.find((x) => x.id === id);
+  if (!g || g.closed_at) return;
+  const pending = pendingSessions(id, tasks);
+  if (pending.length) {
+    const where = (t) => `« ${t.task_name} »${t.day_of_week ? ` (${dayLabel(t.day_of_week)})` : ' (sas)'}`;
+    const ok = await askConfirm({
+      title: `Clore le groupe « ${g.name} » ?`,
+      message: `${pending.length > 1 ? `${pending.length} séances ne sont pas encore cochées` : 'Une séance n’est pas encore cochée'} : ${pending.map(where).join(', ')}.`
+        + `\n${pending.length > 1 ? 'Elles restent' : 'Elle reste'} dans le planning, toujours rattachée${pending.length > 1 ? 's' : ''} au groupe clos.`,
+      confirmLabel: 'Clore le groupe',
+    });
+    if (!ok) return;
+  }
+  setGroupClosed(g, new Date().toISOString(), `Groupe « ${g.name} » clos`);
+}
+
+// Ouvre ou clôt un groupe (closedAt = null : rouvert), avec « Annuler » dans la notification.
+function setGroupClosed(g, closedAt, message) {
+  const prev = g.closed_at ?? null;
+  g.closed_at = closedAt;
+  render();
+  run(async () => {
+    await groupCall(() => api('task_groups', `?id=eq.${g.id}`, { method: 'PATCH', body: { closed_at: closedAt } }));
+    toast(message, 'success', { label: 'Annuler', run: () => setGroupClosed(g, prev, prev ? `Groupe « ${g.name} » clos` : `Groupe « ${g.name} » rouvert`) });
+  }, () => { g.closed_at = prev; });
+}
+
+// Archivage d'un projet depuis le sas, après confirmation. Ses groupes ouverts sont clos d'office (Lot 41).
 async function finishProject(finishId) {
   const p = projects.find((x) => x.id === finishId);
   const n = parkedTasks(tasks, finishId).length;
+  const closing = groupsToClose(taskGroups, finishId);
   const ok = await askConfirm({
     title: `Archiver le projet « ${p.name} » ?`,
     message: 'Il quitte le sas et rejoint l’onglet Archives, d’où tu pourras le rouvrir.'
       + (n > 1 ? `\nSes ${n} tâches rangées resteront rattachées au projet.`
-        : n ? '\nSa tâche rangée restera rattachée au projet.' : ''),
+        : n ? '\nSa tâche rangée restera rattachée au projet.' : '')
+      + (closing.length > 1 ? `\nSes ${closing.length} groupes ouverts seront clos.`
+        : closing.length ? `\nSon groupe « ${closing[0].name} » sera clos.` : ''),
     confirmLabel: 'Archiver le projet',
   });
   if (!ok) return;
   const prev = p.status;
+  const closedAt = new Date().toISOString();
   p.status = 'termine';
+  closing.forEach((g) => { g.closed_at = closedAt; });
   render();
-  run(() => api('projects', `?id=eq.${finishId}`, { method: 'PATCH', body: { status: 'termine' } }), () => { p.status = prev; });
+  run(async () => {
+    await api('projects', `?id=eq.${finishId}`, { method: 'PATCH', body: { status: 'termine' } });
+    if (closing.length) await groupCall(() => api('task_groups', `?project_id=eq.${finishId}&closed_at=is.null`, { method: 'PATCH', body: { closed_at: closedAt } }));
+  }, () => { p.status = prev; closing.forEach((g) => { g.closed_at = null; }); });
 }
 
 // Détail d'un projet : tâches rattachées, temps total, édition du nom
@@ -4430,6 +4550,9 @@ const TOURS = {
       { id: 'waiting', targetSelector: '#waiting', placement: 'top', lot: 'Lot 22',
         title: 'Le sas d’attente',
         content: 'Les projets en cours sans tâche cette semaine attendent ici, avec leurs tâches rangées et leur temps effectif face au temps estimé. Glisse un projet sur un jour pour le planifier, ou clique sur son nom pour ouvrir sa page, ou sur « + Projet » pour en créer un.' },
+      { id: 'sas-groups', targetSelector: '#waiting .taskgroup', placement: 'top', lot: 'Lot 41',
+        title: 'Les groupes de tâches',
+        content: 'Un groupe ouvert reste dans le sas avec ses séances faites et son temps passé. Glisse-le sur un jour pour ajouter une séance ; « Clore » le retire du sas quand le travail est terminé.' },
       { id: 'sas-search', targetSelector: '#sas-search', placement: 'top', lot: 'Lot 9',
         title: 'Recherche rapide',
         content: 'Tape un client ou un projet pour filtrer le sas et ouvrir sa fiche d’un clic (Entrée ouvre le premier résultat). Le bouton Clients regroupe le sas par client.' },

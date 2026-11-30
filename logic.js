@@ -211,11 +211,12 @@
   // Tâches d'un projet rangées dans le sas (pas de jour).
   const parkedTasks = (tasks, projectId) => tasks.filter((t) => t.project_id === projectId && !t.day_of_week);
 
-  // Sas d'attente : projets en cours sans tâche planifiée, ou ayant des tâches rangées.
-  function waitingProjects(projects, tasks) {
+  // Sas d'attente : projets en cours sans tâche planifiée, ayant des tâches rangées, ou un groupe ouvert (Lot 41).
+  function waitingProjects(projects, tasks, groups = []) {
     const planned = new Set(tasks.filter((t) => t.day_of_week).map((t) => t.project_id));
+    const grouped = new Set(groups.filter((g) => !g.closed_at).map((g) => g.project_id));
     return projects.filter((p) => p.status === 'en_cours'
-      && (!planned.has(p.id) || parkedTasks(tasks, p.id).length > 0));
+      && (!planned.has(p.id) || parkedTasks(tasks, p.id).length > 0 || grouped.has(p.id)));
   }
 
   // Temps effectif d'une tâche : le temps passé saisi (actual_hours), sinon ses heures estimées.
@@ -287,6 +288,29 @@
 
   // « À poursuivre » : tâche cochée du planning, rattachée à un projet, pas encore dans un groupe.
   const canContinue = (t) => !!t.is_completed && !t.archived_at && !!t.project_id && !t.task_group_id;
+
+  // ---- Lot 41 : groupes dans le sas ----
+  // Séance créée en glissant un groupe sur un jour : nom du groupe, heures et étiquettes de la dernière séance.
+  function sessionRow(group, project, sessions, day) {
+    const last = sessions[sessions.length - 1];
+    return {
+      project_id: project.id,
+      client_name: project.clients.name,
+      project_name: project.name,
+      task_name: group.name,
+      estimated_hours: last ? +last.estimated_hours || 0 : 1,
+      day_of_week: day,
+      is_completed: false,
+      label_ids: [...(last?.label_ids || [])],
+      task_group_id: group.id,
+    };
+  }
+
+  // Séances encore à faire (dans le planning ou le sas, non cochées) : signalées avant la clôture du groupe.
+  const pendingSessions = (groupId, tasks) => tasks.filter((t) => t.task_group_id === groupId && !t.is_completed);
+
+  // Archiver un projet clôt d'office ses groupes encore ouverts.
+  const groupsToClose = (groups, projectId) => groups.filter((g) => g.project_id === projectId && !g.closed_at);
 
   function groupNameError(groups, projectId, name) {
     if (!String(name ?? '').trim()) return 'Le nom du groupe est obligatoire.';
@@ -1245,7 +1269,7 @@ ${String(note ?? '').trim()}`;
     LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
     clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
     comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, weekSynthesis, WEEK, dayLabel, dayOrder, zoneSummary, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, isLastOfMonth, matchesRule, dueOccurrences, recurrenceLabel, RANKS,
-    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, groupSessions, sessionRank, groupStats, canContinue, groupNameError, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, groupSessions, sessionRank, groupStats, canContinue, groupNameError, sessionRow, pendingSessions, groupsToClose, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
     normalizeText, searchEntities, filterProjects, groupByClient, normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
     pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
     initialsOf, clientProjectRows, clientWeek, clientConsigned, clientOverview, clientCards, defaultClientFilter, projectOverview, sasSummary, parkedVisible,

@@ -2096,3 +2096,50 @@ describe('groupes de tâches', () => {
     assert.deepEqual(L.withoutProject(state, 'p1').taskGroups.map((x) => x.id), ['g4']);
   });
 });
+
+// ---- Lot 41 : groupes dans le sas ----
+describe('groupes dans le sas', () => {
+  const g = (id, projectId = 'p1', closed = null) => ({ id, name: `Groupe ${id}`, project_id: projectId, closed_at: closed });
+  const projects = [project('p1', 'Site', 'Acme'), project('p2', 'Intranet', 'Acme'), project('p3', 'Ancien', 'Acme', 'termine')];
+
+  test('un projet planifié reste dans le sas tant qu’il a un groupe ouvert', () => {
+    const tasks = [task({ project_id: 'p1', day_of_week: 'Lundi' }), task({ project_id: 'p2', day_of_week: 'Mardi' })];
+    assert.deepEqual(L.waitingProjects(projects, tasks).map((p) => p.id), []);
+    assert.deepEqual(L.waitingProjects(projects, tasks, [g('g1', 'p1')]).map((p) => p.id), ['p1']);
+    assert.deepEqual(L.waitingProjects(projects, tasks, [g('g1', 'p1', '2026-11-30')]).map((p) => p.id), []);
+    assert.deepEqual(L.waitingProjects(projects, tasks, [g('g3', 'p3')]).map((p) => p.id), []); // projet archivé : jamais
+  });
+
+  test('nouvelle séance : nom du groupe, heures et étiquettes de la dernière séance', () => {
+    const p = projects[0];
+    const sessions = [
+      task({ id: 'a', estimated_hours: 2, label_ids: ['l1'], created_at: '2026-11-02' }),
+      task({ id: 'b', estimated_hours: 3, label_ids: ['l2'], created_at: '2026-11-24' }),
+    ];
+    assert.deepEqual(L.sessionRow({ id: 'g1', name: 'Intégration' }, p, sessions, 'Mardi'), {
+      project_id: 'p1', client_name: 'Acme', project_name: 'Site', task_name: 'Intégration',
+      estimated_hours: 3, day_of_week: 'Mardi', is_completed: false, label_ids: ['l2'], task_group_id: 'g1',
+    });
+  });
+
+  test('nouvelle séance d’un groupe sans séance : 1 h, sans étiquette', () => {
+    const row = L.sessionRow({ id: 'g1', name: 'Audit' }, projects[0], [], L.WEEK);
+    assert.equal(row.estimated_hours, 1);
+    assert.deepEqual(row.label_ids, []);
+    assert.equal(row.day_of_week, L.WEEK);
+  });
+
+  test('séances encore à faire d’un groupe : planning, non cochées', () => {
+    const tasks = [
+      task({ id: 'a', task_group_id: 'g1', is_completed: true }),
+      task({ id: 'b', task_group_id: 'g1', day_of_week: 'Jeudi' }),
+      task({ id: 'c', task_group_id: 'g2' }),
+    ];
+    assert.deepEqual(L.pendingSessions('g1', tasks).map((t) => t.id), ['b']);
+  });
+
+  test('archiver un projet clôt ses groupes ouverts, pas les autres', () => {
+    const groups = [g('g1', 'p1'), g('g2', 'p1', '2026-11-01'), g('g3', 'p2')];
+    assert.deepEqual(L.groupsToClose(groups, 'p1').map((x) => x.id), ['g1']);
+  });
+});
