@@ -2176,3 +2176,23 @@ describe('groupes : création et page projet', () => {
     assert.equal(state.tasks[0].task_group_id, 'g1'); // l'état reçu n'est pas modifié
   });
 });
+
+// ---- Lot 43 : la copie d'une séance rejoint son groupe ----
+describe('duplication d’une séance', () => {
+  const groups = [{ id: 'g1', project_id: 'p1', name: 'Intégration', closed_at: null }, { id: 'g2', project_id: 'p1', name: 'Audit', closed_at: '2026-11-20' }];
+
+  test('séance d’un groupe ouvert : la copie est rattachée au même groupe', () => {
+    assert.equal(L.duplicateRow(task({ task_group_id: 'g1' }), 'Mardi', groups).task_group_id, 'g1');
+  });
+
+  test('séance archivée (historique) d’un groupe ouvert : rattachée aussi', () => {
+    assert.equal(L.duplicateRow(task({ task_group_id: 'g1', archived_at: '2026-11-09' }), null, groups).task_group_id, 'g1');
+  });
+
+  test('groupe clos, inconnu ou tâche hors groupe : la copie n’a pas de groupe', () => {
+    assert.equal('task_group_id' in L.duplicateRow(task({ task_group_id: 'g2' }), 'Mardi', groups), false);
+    assert.equal('task_group_id' in L.duplicateRow(task({ task_group_id: 'g9' }), 'Mardi', groups), false);
+    assert.equal('task_group_id' in L.duplicateRow(task({}), 'Mardi', groups), false);
+    assert.equal('task_group_id' in L.duplicateRow(task({ task_group_id: 'g1' }), 'Mardi'), false); // groupes non fournis
+  });
+});

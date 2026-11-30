@@ -30,6 +30,12 @@ const PROJECT_SELECT = '*,clients(id,name)';
 // Journal des mises à jour (skill mdui-onboarding-overlays) — une entrée par lot livré.
 const CHANGELOG = [
   {
+    version: '1.43.0', type: 'mineure', lot: 'Lot 43', date: '2026-11-30',
+    items: [
+      'Dupliquer (⧉) une séance d’un groupe ouvert rattache la copie au même groupe, depuis le planning comme depuis l’Historique. Si le groupe est clos, la copie reste hors groupe.',
+    ],
+  },
+  {
     version: '1.42.0', type: 'mineure', lot: 'Lot 42', date: '2026-11-30',
     items: [
       'Planning : quand le client et le projet saisis ont des groupes ouverts, le formulaire d’ajout propose « Groupe » pour créer directement une séance. Choisir un groupe reprend son nom pour la tâche, modifiable. Fonctionne aussi avec « Temps déjà passé ».',
@@ -1698,7 +1704,7 @@ async function duplicateTask(id, day) {
   if (!t) return;
   const p = projects.find((x) => x.id === t.project_id);
   await run(async () => {
-    const [created] = await db.insert(duplicateRow(t, day || null));
+    const [created] = await db.insert(duplicateRow(t, day || null, taskGroups));
     // Copie rangée dans le sas d'un projet terminé : on le rouvre, sinon elle serait invisible.
     if (!day && p && p.status !== 'en_cours') await reopenIfArchived(p);
     tasks.push(created);
@@ -4652,7 +4658,7 @@ const TOURS = {
         content: 'Glisse les cartes d’un jour à l’autre, ou un conteneur par son en-tête pour réordonner la journée. Survole une carte pour la dupliquer (⧉), la modifier (✎) ou la renvoyer dans le sas (×), et coche-la une fois terminée : elle passe sous les tâches à faire.' },
       { id: 'continue', targetSelector: '#board [data-continue]', placement: 'bottom', lot: 'Lot 40',
         title: 'Temps passé, travail pas fini',
-        content: 'Sur une tâche cochée, « À poursuivre » la range dans un groupe du projet : un nouveau, ou un groupe encore ouvert. Ses séances portent ensuite une pastille au nom du groupe ; au survol, le rang de la séance et le temps cumulé.' },
+        content: 'Sur une tâche cochée, « À poursuivre » la range dans un groupe du projet : un nouveau, ou un groupe encore ouvert. Ses séances portent ensuite une pastille au nom du groupe ; au survol, le rang de la séance et le temps cumulé. Dupliquer (⧉) une séance ajoute la copie au même groupe.' },
       { id: 'week-zone', targetSelector: '#week-zone-panel', placement: 'top', lot: 'Lot 38',
         title: 'La zone « Cette semaine »',
         content: 'Pour une tâche prévue cette semaine sans jour précis : choisis « Semaine (sans jour) » dans la liste des jours, ou glisse-la ici depuis un jour ou le sas. Un clic sur la barre déplie la zone ; elle s’ouvre aussi toute seule pendant un glissement.' },

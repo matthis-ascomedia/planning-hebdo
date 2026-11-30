@@ -195,7 +195,9 @@
 
   // Copie d'une tâche vers un jour (ou le sas si null) : projet, nom, heures, étiquettes et réunion.
   // Ni commentaires, ni état « terminée », ni récurrence : la copie est une tâche ponctuelle.
-  const duplicateRow = (t, day) => ({
+  // `groups` (Lot 43) : la copie d'une séance rejoint son groupe s'il est encore ouvert.
+  const duplicateRow = (t, day, groups = []) => ({
+    ...(t.task_group_id && groups.some((g) => g.id === t.task_group_id && !g.closed_at) ? { task_group_id: t.task_group_id } : {}),
     project_id: t.project_id,
     client_name: t.client_name,
     project_name: t.project_name,
