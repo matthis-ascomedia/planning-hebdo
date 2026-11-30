@@ -2007,3 +2007,34 @@ describe('zone « Cette semaine », tâches sans jour précis (lot 38)', () => {
     assert.equal(s.parked[0].projects[0].tasks.length, 1);
   });
 });
+
+// ---- Lot 39 : tâche créée « temps déjà passé » ----
+describe('temps déjà passé à la création', () => {
+  test('possible sur un jour ou la zone « Cette semaine », jamais dans le sas ni pour une répétition', () => {
+    assert.equal(L.canMarkSpent('Lundi', ''), true);
+    assert.equal(L.canMarkSpent(L.WEEK, null), true);
+    assert.equal(L.canMarkSpent('', ''), false);
+    assert.equal(L.canMarkSpent(null, null), false);
+    assert.equal(L.canMarkSpent('Mardi', 'weekly'), false);
+  });
+
+  test('case décochée : tâche à faire, sans temps passé (le champ est ignoré)', () => {
+    assert.deepEqual(L.spentInput({ spent: false, actual: '3', day: 'Lundi', recurrence: '' }), { is_completed: false, actual_hours: null });
+  });
+
+  test('case cochée : tâche cochée, avec le temps passé saisi (virgule acceptée)', () => {
+    assert.deepEqual(L.spentInput({ spent: true, actual: '2,5', day: 'Lundi', recurrence: '' }), { is_completed: true, actual_hours: 2.5 });
+  });
+
+  test('case cochée, temps passé vide : les heures prévues compteront', () => {
+    const r = L.spentInput({ spent: true, actual: '', day: 'Jeudi', recurrence: '' });
+    assert.deepEqual(r, { is_completed: true, actual_hours: null });
+    assert.equal(L.hoursSpent({ ...r, estimated_hours: 4 }), 4);
+  });
+
+  test('case cochée : refus dans le sas, avec une répétition ou des heures invalides', () => {
+    assert.throws(() => L.spentInput({ spent: true, actual: '1', day: '', recurrence: '' }), /sas/);
+    assert.throws(() => L.spentInput({ spent: true, actual: '1', day: 'Lundi', recurrence: 'monthly' }), /répét/i);
+    assert.throws(() => L.spentInput({ spent: true, actual: '-1', day: 'Lundi', recurrence: '' }), /Heures invalides/);
+  });
+});

@@ -1,2 +1,2 @@
 // Généré par scripts/stamp.js : ne pas éditer à la main.
-window.BUILD = { commit: "30db46c" };
+window.BUILD = { commit: "63b389e" };

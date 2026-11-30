@@ -244,6 +244,18 @@
     return n;
   }
 
+  // ---- Lot 39 : tâche créée « temps déjà passé » ----
+  // La case n'a de sens que pour une tâche planifiée (jour ou « Cette semaine ») et non récurrente.
+  const canMarkSpent = (day, recurrence) => !!day && !recurrence;
+
+  // Champs à enregistrer selon la case : cochée → tâche cochée avec son temps passé (vide = heures prévues).
+  function spentInput({ spent, actual, day, recurrence }) {
+    if (!spent) return { is_completed: false, actual_hours: null };
+    if (!day) throw new Error('Une tâche au temps déjà passé ne peut pas aller dans le sas : choisis un jour ou « Semaine (sans jour) ».');
+    if (recurrence) throw new Error('Une tâche répétée ne peut pas être créée au temps déjà passé.');
+    return { is_completed: true, actual_hours: parseOptionalHours(actual) };
+  }
+
   // Temps effectif face au temps estimé du projet ; null tant qu'aucun estimé n'est renseigné.
   function budgetStatus(estimated, spent) {
     const est = hasValue(estimated) ? +estimated : 0;
@@ -1194,7 +1206,7 @@ ${String(note ?? '').trim()}`;
     LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
     clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
     comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, weekSynthesis, WEEK, dayLabel, dayOrder, zoneSummary, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, isLastOfMonth, matchesRule, dueOccurrences, recurrenceLabel, RANKS,
-    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+    extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
     normalizeText, searchEntities, filterProjects, groupByClient, normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
     pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
     initialsOf, clientProjectRows, clientWeek, clientConsigned, clientOverview, clientCards, defaultClientFilter, projectOverview, sasSummary, parkedVisible,

@@ -9,7 +9,7 @@ const { DAYS, same, suggestProjects: suggestFrom, projectSuggestions, duplicateR
   LABEL_COLORS, taskLabels, primaryLabel, isMeeting, sortDay, groupDay, labelNameError, parseTime,
   clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
   comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, dueOccurrences, recurrenceLabel,
-  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
+  extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
   normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
   searchEntities, filterProjects, groupByClient,
   pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
@@ -29,6 +29,14 @@ const PROJECT_SELECT = '*,clients(id,name)';
 
 // Journal des mises à jour (skill mdui-onboarding-overlays) — une entrée par lot livré.
 const CHANGELOG = [
+  {
+    version: '1.39.0', type: 'mineure', lot: 'Lot 39', date: '2026-11-30',
+    items: [
+      'Planning : une case « Temps déjà passé » dans le formulaire d’ajout crée la tâche déjà cochée, pour noter après coup un travail fait.',
+      'Cochée, elle fait apparaître le champ « Temps passé (h) », séparé des heures prévues. Laissé vide, ce sont les heures prévues qui comptent dans l’Historique et le budget du projet.',
+      'La case est grisée avec « Sas d’attente » ou une répétition, et se décoche après chaque ajout.',
+    ],
+  },
   {
     version: '1.38.0', type: 'mineure', lot: 'Lot 38', date: '2026-11-23',
     items: [
@@ -602,6 +610,26 @@ document.addEventListener('change', (e) => {
   const form = e.target.form;
   if (!form?.querySelector?.('[data-recurrence-fields]')) return;
   if (e.target.name === 'recurrence' || e.target.name === 'day_of_week') syncRecurrenceFields(form, { prefill: true });
+});
+
+// ---- Lot 39 : case « Temps déjà passé » du formulaire d'ajout ----
+// Grisée (et décochée) dans le sas ou avec une répétition ; cochée, elle fait apparaître le champ « Temps passé ».
+function syncSpentFields(form) {
+  const box = form.already_spent;
+  if (!box) return;
+  box.disabled = !canMarkSpent(form.day_of_week.value, form.recurrence.value);
+  if (box.disabled) box.checked = false;
+  form.actual_hours.classList.toggle('hidden', !box.checked);
+  form.querySelector('[data-spent-hint]').classList.toggle('hidden', !box.checked);
+}
+
+document.addEventListener('change', (e) => {
+  const form = e.target.form;
+  if (!form?.querySelector?.('[data-spent-fields]')) return;
+  if (['already_spent', 'recurrence', 'day_of_week'].includes(e.target.name)) {
+    syncSpentFields(form);
+    if (e.target.name === 'already_spent' && e.target.checked) form.actual_hours.focus();
+  }
 });
 
 // Règle saisie dans un formulaire ; null si « Aucune ». Une tâche récurrente doit avoir un jour.
@@ -1261,9 +1289,11 @@ $('#add-form').addEventListener('submit', (e) => {
   let meeting;
   let recurrence;
   let projectHours = null;
+  let spent;
   try {
     meeting = meetingInput(f);
     recurrence = recurrenceInput(f);
+    spent = spentInput({ spent: f.already_spent.checked, actual: f.actual_hours.value, day: f.day_of_week.value, recurrence: f.recurrence.value });
     if (!f.querySelector('[data-project-estimate]').classList.contains('hidden')) projectHours = parseOptionalHours(f.project_hours.value);
   } catch (ex) { showError(ex.message); return; }
   const draft = {
@@ -1277,6 +1307,7 @@ $('#add-form').addEventListener('submit', (e) => {
     start_time: meeting?.start_time ?? null,
     meeting_url: meeting?.meeting_url ?? null,
     recurrence,
+    ...spent,
   };
   // Tâche ajoutée directement dans le sas : on demande dans quel projet la ranger.
   if (!draft.day_of_week) return openAssign(draft);
@@ -1295,7 +1326,10 @@ function resetAddForm() {
   f.meeting_url.value = '';
   renderLabelPicker(f, []);
   f.recurrence.value = '';
+  f.already_spent.checked = false;
+  f.actual_hours.value = '';
   syncRecurrenceFields(f);
+  syncSpentFields(f);
   syncProjectEstimate(f);
   f.task_name.focus();
 }
@@ -1325,7 +1359,8 @@ async function createTask(project, draft) {
     task_name: draft.task_name,
     estimated_hours: draft.estimated_hours,
     day_of_week: draft.day_of_week,
-    is_completed: false,
+    is_completed: draft.is_completed ?? false,
+    actual_hours: draft.actual_hours ?? null,
     label_ids: draft.label_ids ?? [],
     start_time: draft.start_time ?? null,
     meeting_url: draft.meeting_url ?? null,
@@ -4252,6 +4287,9 @@ const TOURS = {
       { id: 'notes', targetSelector: '#notes-tab', placement: 'bottom', lot: 'Lot 25',
         title: 'Bloc-notes de la semaine',
         content: 'En début de semaine, déplie le bloc-notes depuis cette pastille : une carte propose les projets les plus travaillés la semaine dernière, à insérer d’un clic, puis liste les projets prévus. La note s’enregistre toute seule, une par semaine. « Suggérer des tâches » propose ensuite les tâches à créer dans le sas ou à planifier, que tu valides une par une, avec un aperçu du planning de la semaine ; « Copier pour Claude » fait analyser la note dans ta conversation Claude.' },
+      { id: 'already-spent', targetSelector: '#add-form [data-spent-fields]', placement: 'bottom', lot: 'Lot 39',
+        title: 'Temps déjà passé',
+        content: 'Pour noter un travail déjà fait, coche « Temps déjà passé » : la tâche arrive cochée dans le planning. Indique le temps réellement passé, ou laisse vide pour compter les heures prévues. Impossible dans le sas ou avec une répétition.' },
       { id: 'labels', targetSelector: '#add-form [data-label-picker]', placement: 'bottom', lot: 'Lot 14',
         title: 'Étiquettes et réunions',
         content: 'Coche une ou plusieurs étiquettes : la carte prend la teinte de la plus prioritaire. Avec « Réunion », indique l’heure et le lien du salon : la carte affiche l’heure et un bouton « Rejoindre ». Les étiquettes se gèrent dans Réglages.' },
