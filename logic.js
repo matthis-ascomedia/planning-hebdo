@@ -1050,6 +1050,26 @@ ${String(note ?? '').trim()}`;
   const normalizeText = (s) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
     .toLowerCase().replace(/\s+/g, ' ').trim();
 
+  // Suggestions du champ Client, filtrées à chaque caractère : chaque mot saisi doit se trouver dans le nom
+  // (casse et accents ignorés, ordre libre). Rang : le nom commence par la saisie, puis chaque mot saisi
+  // commence un mot du nom, puis le reste ; ordre alphabétique à rang égal. Saisie vide : tous les clients.
+  function clientSuggestions(clients, query) {
+    const q = normalizeText(query);
+    const words = q.split(' ').filter(Boolean);
+    const rank = (name) => {
+      const n = normalizeText(name);
+      if (!words.every((w) => n.includes(w))) return -1;
+      if (n.startsWith(q)) return 0;
+      const nameWords = n.split(/[^a-z0-9]+/);
+      return words.every((w) => nameWords.some((nw) => nw.startsWith(w))) ? 1 : 2;
+    };
+    return clients
+      .map((c) => ({ c, r: rank(c.name) }))
+      .filter((m) => m.r >= 0)
+      .sort((a, b) => a.r - b.r || a.c.name.localeCompare(b.c.name))
+      .map((m) => m.c);
+  }
+
   // Recherche rapide : clients par nom, projets par nom ou par nom de client (terminés inclus).
   // Les noms qui commencent par la requête passent avant les autres.
   function searchEntities(clients, projects, query, limit = 8) {
@@ -1291,7 +1311,7 @@ ${String(note ?? '').trim()}`;
     clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
     comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, weekSynthesis, WEEK, dayLabel, dayOrder, zoneSummary, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, isLastOfMonth, matchesRule, dueOccurrences, recurrenceLabel, RANKS,
     extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, groupSessions, sessionRank, groupStats, canContinue, groupNameError, sessionRow, pendingSessions, groupsToClose, findProject, projectGroups, withoutTaskGroup, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
-    normalizeText, searchEntities, filterProjects, groupByClient, normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
+    normalizeText, clientSuggestions, searchEntities, filterProjects, groupByClient, normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
     pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
     initialsOf, clientProjectRows, clientWeek, clientConsigned, clientOverview, clientCards, defaultClientFilter, projectOverview, sasSummary, parkedVisible,
     weekSnapshot, weekPeriods, weekTasks };

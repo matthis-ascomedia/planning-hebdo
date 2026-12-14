@@ -2196,3 +2196,32 @@ describe('duplication d’une séance', () => {
     assert.equal('task_group_id' in L.duplicateRow(task({ task_group_id: 'g1' }), 'Mardi'), false); // groupes non fournis
   });
 });
+
+describe('clientSuggestions', () => {
+  const clients = ['Ascomedia', 'Centre Esthétique Roosevelt', 'CH Carcassonne', 'Dr Falinower', 'Dr Gliksman', 'Dr Lasserre', 'Dr Mezzine', 'Clinique Lorraine du Visage']
+    .map((name) => client(name));
+  const names = (q) => L.clientSuggestions(clients, q).map((c) => c.name);
+
+  test('requête vide : tous les clients, par ordre alphabétique', () => {
+    assert.deepEqual(names('  '), [...clients].map((c) => c.name).sort((a, b) => a.localeCompare(b)));
+  });
+
+  test('le filtre se resserre à chaque caractère', () => {
+    assert.deepEqual(names('d'), ['Dr Falinower', 'Dr Gliksman', 'Dr Lasserre', 'Dr Mezzine', 'Clinique Lorraine du Visage', 'Ascomedia']);
+    assert.deepEqual(names('dr'), ['Dr Falinower', 'Dr Gliksman', 'Dr Lasserre', 'Dr Mezzine']);
+    assert.deepEqual(names('dr l'), ['Dr Lasserre', 'Dr Falinower', 'Dr Gliksman']); // début de mot d'abord
+    assert.deepEqual(names('dr la'), ['Dr Lasserre']);
+    assert.deepEqual(names('dr lx'), []);
+  });
+
+  test('ignore la casse et les accents, mots dans le désordre', () => {
+    assert.deepEqual(names('ESTHE'), ['Centre Esthétique Roosevelt']);
+    assert.deepEqual(names('roosevelt centre'), ['Centre Esthétique Roosevelt']);
+    assert.deepEqual(names('lasserre'), ['Dr Lasserre']);
+  });
+
+  test('début du nom, puis début d’un mot, puis milieu d’un mot', () => {
+    const rk = ['Oscar', 'Le Carré', 'Carrefour'].map((name) => client(name));
+    assert.deepEqual(L.clientSuggestions(rk, 'car').map((c) => c.name), ['Carrefour', 'Le Carré', 'Oscar']);
+  });
+});

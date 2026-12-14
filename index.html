@@ -171,11 +171,10 @@
         </div>
         <form id="add-form"
           class="grid grid-cols-2 sm:grid-cols-6 gap-2 bg-white border border-slate-200 rounded-xl p-2.5 mb-6 shadow-sm">
-          <input name="client_name" required placeholder="Client" autocomplete="off" list="clients-list"
+          <input name="client_name" required placeholder="Client" autocomplete="off" data-client-combo
             class="col-span-1 sm:col-span-2 px-3 py-2 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none" />
           <input name="project_name" required placeholder="Projet" autocomplete="off" list="projects-list"
             class="col-span-1 sm:col-span-2 px-3 py-2 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none" />
-          <datalist id="clients-list"></datalist>
           <datalist id="projects-list"></datalist>
           <select name="day_of_week" aria-label="Jour"
             class="col-span-2 sm:col-span-2 px-3 py-2 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none">
@@ -263,7 +262,7 @@
             </div>
             <ul id="sas-results" class="hidden rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 overflow-hidden"></ul>
             <form id="project-form" class="hidden flex flex-wrap items-center gap-2">
-              <input name="client_name" required placeholder="Client" autocomplete="off" list="clients-list" aria-label="Client"
+              <input name="client_name" required placeholder="Client" autocomplete="off" data-client-combo aria-label="Client"
                 class="min-w-0 flex-1 basis-28 px-2.5 py-1.5 text-sm rounded-lg bg-white border border-slate-200 focus:border-slate-400 focus:outline-none" />
               <input name="project_name" required placeholder="Nouveau projet" autocomplete="off" aria-label="Projet"
                 class="min-w-0 flex-1 basis-32 px-2.5 py-1.5 text-sm rounded-lg bg-white border border-slate-200 focus:border-slate-400 focus:outline-none" />
@@ -554,7 +553,7 @@
     <form id="edit-form" class="p-5 space-y-3">
       <h2 id="edit-title" class="text-base font-semibold tracking-tight">Modifier la tâche</h2>
       <div class="grid grid-cols-2 gap-2">
-        <input name="client_name" required placeholder="Client" autocomplete="off" list="clients-list" aria-label="Client"
+        <input name="client_name" required placeholder="Client" autocomplete="off" data-client-combo aria-label="Client"
           class="px-3 py-2 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none" />
         <input name="project_name" required placeholder="Projet" autocomplete="off" list="projects-list" aria-label="Projet"
           class="px-3 py-2 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none" />

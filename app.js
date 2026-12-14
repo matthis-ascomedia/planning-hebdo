@@ -10,7 +10,7 @@ const { DAYS, same, suggestProjects: suggestFrom, projectSuggestions, duplicateR
   clientKey, doneLast, placeAt, rankPatches, dropIndex, mergeOrder, sortFolders, folderPatches,
   comingMonday, planningMonday, dayDate, weekKey, shiftWeek, weekOffset, continueList, noteSuggestions, lineActions, claudePrompt, parseClaudeReply, reviewSuggestions, planningPreview, lastWeekProjects, periodStart, timeBreakdown, monthlyRank, dueOccurrences, recurrenceLabel,
   extractMeetingLink, eventSlot, suggestProject, importPlan, parkedTasks, waitingProjects, projectTime, hoursSpent, parseOptionalHours, canMarkSpent, spentInput, openTaskGroups, groupChoices, sessionRank, groupStats, canContinue, groupNameError, groupSessions, sessionRow, pendingSessions, groupsToClose, findProject, projectGroups, withoutTaskGroup, budgetStatus, canConsign, consignPatch, consignedTasks, consignedPending, canUnconsign, unconsignPatch, canDeleteProject, projectDeletion, deletionParts, withoutProject, withoutTask, newWeek, carryOver, weekRankPatches, normalizeTask, routeOf, routeParam, buildLabel,
-  normalizeUrl, parseYear, clientNameError, deleteClientBlocker, clientProjects,
+  normalizeUrl, parseYear, clientNameError, clientSuggestions, deleteClientBlocker, clientProjects,
   searchEntities, filterProjects, groupByClient,
   pendingCount, pendingByProject, commentCounts, commentKindPatch, finishedWithPending, parseComment, linksOf,
   initialsOf, clientProjectRows, clientWeek, clientConsigned, clientOverview, clientCards, defaultClientFilter, projectOverview, sasSummary, parkedVisible,
@@ -29,6 +29,12 @@ const PROJECT_SELECT = '*,clients(id,name)';
 
 // Journal des mises à jour (skill mdui-onboarding-overlays) — une entrée par lot livré.
 const CHANGELOG = [
+  {
+    version: '1.44.0', type: 'mineure', lot: 'Lot 44', date: '2026-12-14',
+    items: [
+      'Le champ Client filtre ses suggestions à chaque caractère saisi (casse et accents ignorés, mots dans n’importe quel ordre) : « dr la » ne propose plus que Dr Lasserre. Flèches pour parcourir, Entrée pour choisir, Échap pour fermer.',
+    ],
+  },
   {
     version: '1.43.0', type: 'mineure', lot: 'Lot 43', date: '2026-11-30',
     items: [
@@ -1052,7 +1058,6 @@ function render() {
   renderClients();
   renderProjectPage();
   renderSettings();
-  $('#clients-list').innerHTML = clients.map((c) => `<option value="${esc(c.name)}"></option>`).join('');
   fillProjectList($('#add-form').client_name.value);
   syncProjectEstimate($('#add-form'));
   syncAddGroups($('#add-form'));
@@ -1073,6 +1078,120 @@ document.addEventListener('input', (e) => {
   }
   if (e.target.name === 'client_name' && e.target.form?.project_name?.getAttribute('list') === 'projects-list') fillProjectList(e.target.value);
 });
+
+// Lot 44 : suggestions du champ Client, filtrées à chaque caractère (remplace la datalist native, qui
+// affichait tous les clients). Une seule liste, déplacée sous le champ actif (dans sa <dialog> si besoin,
+// pour rester au premier plan). Flèches pour parcourir, Entrée pour choisir, Échap pour fermer ;
+// sans suggestion surlignée, Entrée garde la saisie (nouveau client possible).
+const clientCombo = { input: null, list: null, items: [], active: -1 };
+function clientComboList() {
+  if (clientCombo.list) return clientCombo.list;
+  const ul = document.createElement('ul');
+  ul.id = 'client-suggest';
+  ul.dataset.lot = 'Lot 44';
+  ul.setAttribute('role', 'listbox');
+  ul.setAttribute('aria-label', 'Clients existants');
+  ul.className = 'hidden fixed z-50 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 text-sm text-slate-800 shadow-lg';
+  ul.addEventListener('mousedown', (e) => {
+    e.preventDefault(); // le champ garde le focus
+    const li = e.target.closest('[data-i]');
+    if (li) pickClient(+li.dataset.i);
+  });
+  return (clientCombo.list = ul);
+}
+function placeClientCombo() {
+  const { input, list } = clientCombo;
+  if (!input) return;
+  const r = input.getBoundingClientRect();
+  const below = innerHeight - r.bottom - 12;
+  const up = below < 140 && r.top > below;
+  const room = Math.min(256, up ? r.top - 12 : below);
+  const left = Math.max(8, r.left);
+  list.style.left = `${left}px`;
+  list.style.minWidth = `${Math.max(r.width, 200)}px`;
+  list.style.maxWidth = `${Math.max(200, Math.min(420, innerWidth - left - 8))}px`;
+  list.style.maxHeight = `${room}px`;
+  list.style.top = up ? '' : `${r.bottom + 4}px`;
+  list.style.bottom = up ? `${innerHeight - r.top + 4}px` : '';
+}
+function renderClientCombo() {
+  const { list, items, active } = clientCombo;
+  list.innerHTML = items.map((c, i) => `
+    <li role="option" id="client-opt-${i}" data-i="${i}" aria-selected="${i === active}"
+        class="px-3 py-1.5 cursor-pointer whitespace-nowrap truncate hover:bg-slate-100 aria-selected:bg-slate-900 aria-selected:text-white">${esc(c.name)}</li>`).join('');
+  clientCombo.input.setAttribute('aria-activedescendant', active >= 0 ? `client-opt-${active}` : '');
+  list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
+}
+function openClientCombo(input) {
+  const list = clientComboList();
+  const host = input.closest('dialog') || document.body;
+  if (list.parentNode !== host) host.appendChild(list);
+  clientCombo.input = input;
+  clientCombo.items = clientSuggestions(clients, input.value);
+  clientCombo.active = -1;
+  // Rien à proposer, ou le client saisi est déjà le seul possible : liste fermée.
+  const done = clientCombo.items.length === 1 && same(clientCombo.items[0].name, input.value);
+  if (!clientCombo.items.length || done) return closeClientCombo();
+  input.setAttribute('role', 'combobox');
+  input.setAttribute('aria-autocomplete', 'list');
+  input.setAttribute('aria-controls', 'client-suggest');
+  input.setAttribute('aria-expanded', 'true');
+  renderClientCombo();
+  list.classList.remove('hidden');
+  placeClientCombo();
+  list.scrollTop = 0;
+}
+function closeClientCombo() {
+  clientCombo.list?.classList.add('hidden');
+  clientCombo.input?.setAttribute('aria-expanded', 'false');
+  clientCombo.input?.removeAttribute('aria-activedescendant');
+  clientCombo.active = -1;
+}
+const clientComboOpen = () => clientCombo.list && !clientCombo.list.classList.contains('hidden');
+function pickClient(i) {
+  const { input, items } = clientCombo;
+  if (!input || !items[i]) return;
+  input.value = items[i].name;
+  closeClientCombo();
+  clientCombo.picking = true; // l'événement ci-dessous met à jour projets / estimation, sans rouvrir la liste
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  clientCombo.picking = false;
+}
+document.addEventListener('focusin', (e) => {
+  if (e.target.matches?.('[data-client-combo]')) openClientCombo(e.target);
+});
+document.addEventListener('focusout', (e) => {
+  if (e.target === clientCombo.input) closeClientCombo();
+});
+document.addEventListener('input', (e) => {
+  if (!clientCombo.picking && e.target.matches?.('[data-client-combo]')) openClientCombo(e.target);
+});
+document.addEventListener('keydown', (e) => {
+  if (!e.target.matches?.('[data-client-combo]')) return;
+  const open = clientComboOpen();
+  const n = clientCombo.items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    if (!open) return openClientCombo(e.target);
+    const step = e.key === 'ArrowDown' ? 1 : -1;
+    clientCombo.active = clientCombo.active < 0 ? (step > 0 ? 0 : n - 1) : (clientCombo.active + step + n) % n;
+    renderClientCombo();
+  } else if (e.key === 'Enter' && open && clientCombo.active >= 0) {
+    e.preventDefault();
+    pickClient(clientCombo.active);
+  } else if (e.key === 'Escape' && open) {
+    e.preventDefault(); // ferme la liste, pas la fenêtre
+    e.stopPropagation();
+    closeClientCombo();
+  } else if (e.key === 'Tab') {
+    closeClientCombo();
+  }
+});
+addEventListener('resize', () => clientComboOpen() && placeClientCombo());
+document.addEventListener('scroll', (e) => {
+  if (clientComboOpen() && e.target !== clientCombo.list) placeClientCombo();
+}, true);
 
 // Tâche rangée dans le dossier de son projet (sas d'attente) : glissable vers un jour du planning.
 // Sans cadre : poignée, nom, heures ; modifier / supprimer au survol.
@@ -1520,7 +1639,7 @@ function openAssign(draft) {
       <span class="min-w-0 flex-1 text-sm space-y-1.5">
         <span class="block font-medium">Créer un nouveau projet</span>
         <span class="grid grid-cols-2 gap-1.5">
-          <input name="new_client" value="${esc(draft.client)}" placeholder="Client" aria-label="Client du nouveau projet" list="clients-list"
+          <input name="new_client" value="${esc(draft.client)}" placeholder="Client" aria-label="Client du nouveau projet" data-client-combo
             class="px-2.5 py-1.5 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none" />
           <input name="new_project" value="${esc(draft.project)}" placeholder="Projet" aria-label="Nom du nouveau projet"
             class="px-2.5 py-1.5 text-sm rounded-lg bg-slate-50 border border-transparent focus:bg-white focus:border-slate-300 focus:outline-none" />
